@@ -363,6 +363,10 @@ const mockFetch = (
 
     return mock
 }
+/**
+ * Retrieves the current location hash.
+ * @returns Current location hash.
+ */
 const getHash = (): string => location.hash
 
 let logDebug: jest.SpiedFunction<typeof log.debug>
@@ -394,6 +398,14 @@ describe('AgileForm helper', (): void => {
     test('resolveTargetAction', (): void => {
         const form = createForm()
 
+        /**
+         * Creates a target action for given target and optional indicator
+         * result.
+         * @param target - Target to use.
+         * @param result - Value the indicator should return. No indicator will
+         * be created if omitted.
+         * @returns Created target action.
+         */
         const action = (
             target: unknown, result?: unknown
         ): TargetAction => ({
@@ -429,6 +441,11 @@ describe('AgileForm helper', (): void => {
     test('determineEventName', (): void => {
         const form = createForm()
 
+        /**
+         * Creates an "original" named custom event with given detail.
+         * @param detail - Event detail.
+         * @returns Created event.
+         */
         const event = (detail?: unknown): Event =>
             new CustomEvent('original', {detail})
 
@@ -494,6 +511,12 @@ describe('AgileForm helper', (): void => {
             'serverUnexpected'
         ])
 
+        /**
+         * Creates a form response mock with given status and data.
+         * @param status - Http status code.
+         * @param data - Response data.
+         * @returns Created response.
+         */
         const response = (status: number, data: unknown = {a: 1}) =>
             ({data, status}) as unknown as FormResponse
 
@@ -1254,6 +1277,13 @@ describe('AgileForm visibility and reset', (): void => {
     test('isDeterminedStateValueNeeded', (): void => {
         const form = createForm()
 
+        /**
+         * Configures input "a" with given dom node and value and checks
+         * whether a determined state value is needed for it.
+         * @param domNode - Partial dom node to configure.
+         * @param value - Value to configure.
+         * @returns Indicator.
+         */
         const check = (
             domNode: Partial<AnnotatedInputDomNode> | undefined,
             value: unknown

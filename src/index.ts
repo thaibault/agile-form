@@ -385,6 +385,10 @@ export class AgileForm<
         NOTE: Will be finally initialized when promise is created, so do not
         change order here.
     */
+    /**
+     * Resolves the re-captcha promise. Does nothing until it is replaced by
+     * the promise's resolver when the promise gets created.
+     */
     reCaptchaPromiseResolver: (result: null | string) => void =
         () => {
             // Does nothing yet.
@@ -2290,6 +2294,12 @@ export class AgileForm<
             ...this.resolvedConfiguration
         }
     }
+    /**
+     * Determines the scope for template evaluations. It contains the form
+     * state, responses, some helper functions, utility scope values,
+     * evaluation results and all input configurations.
+     * @returns Scope.
+     */
     determineTemplateEvaluationScope(): Mapping<unknown> {
         const scope: Mapping<unknown> = {}
         const keys: Array<string> = this.self.baseScopeNames.concat(
@@ -2607,6 +2617,11 @@ export class AgileForm<
             const removeListener: Array<() => void> = []
             let timer: null | ReturnType<typeof setTimeout> = null
 
+            /**
+             * Finishes scrolling once by removing all registered listeners,
+             * clearing the timeout, focusing the target dom node and resolving
+             * the promise.
+             */
             const finish = () => {
                 if (finished)
                     return
@@ -2623,6 +2638,10 @@ export class AgileForm<
 
                 resolve()
             }
+            /**
+             * Determines whether the target scroll position has been reached.
+             * @returns Indicator.
+             */
             const isReached = (): boolean =>
                 Math.abs(window.scrollY - newScrollPosition) < 1
 
