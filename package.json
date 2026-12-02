@@ -146,7 +146,7 @@
     "web-component-wrapper": "^0.0.625",
     "web-documentation": "^2.0.0",
     "web-input-material": "^0.0.527",
-    "weboptimizer": "^4.0.127",
+    "weboptimizer": "^4.0.129",
     "webpack-dev-server": "^6.1.0"
   },
   "peerDependencies": {
