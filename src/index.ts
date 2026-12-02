@@ -18,7 +18,6 @@
 */
 // region imports
 import type {
-    CompilationResult,
     EvaluationResult,
     Mapping,
     Offset,
@@ -26,13 +25,11 @@ import type {
     QueryParameters,
     RecursiveEvaluateable,
     RecursivePartial,
-    TemplateFunction,
     UnknownFunction
 } from 'clientnode'
 import type {WebComponentAPI} from 'web-component-wrapper/type'
 
 import type {
-    Action,
     AnnotatedDomNode,
     AnnotatedInputDomNode,
     Configuration,
@@ -71,7 +68,6 @@ import {
     Lock,
     represent,
     timeout,
-    UTILITY_SCOPE,
     UTILITY_SCOPE_VALUES
 } from 'clientnode'
 import {object} from 'clientnode/property-types'
@@ -91,6 +87,16 @@ import {
     resolveConfiguration,
     SPECIFICATION_TO_PROPERTY_MAPPING
 } from './agileFormParts/configuration'
+import {
+    determineConfigurationEvaluationScope,
+    determineTemplateEvaluationScope,
+    preCompileActions,
+    preCompileConfigurationExpressions,
+    preCompileDynamicExtendStructure,
+    preCompileExpressions,
+    preCompileGenericEvaluations,
+    preCompileTargetActions
+} from './agileFormParts/compile'
 import {log} from './agileFormParts/environment'
 import {
     updateReCaptchaFallbackToken, updateReCaptchaToken
@@ -1241,78 +1247,7 @@ export class AgileForm<
      * @param type - Indicates which expression type should be compiled.
      */
     preCompileExpressions(name: string, type = 'transformer'): void {
-        const typeName = `${type}Expression` as 'transformerExpression'
-
-        const configuration: InputConfiguration = this.inputConfigurations[name]
-
-        if (configuration[typeName]) {
-            const code = configuration[typeName]
-            const {error, scopeNames, templateFunction} = compile(
-                code,
-                {scope: this.self.baseScopeNames.concat(
-                    'self',
-                    'value',
-                    this.evaluations.map(
-                        (evaluation: Evaluation): string => evaluation[0]
-                    ),
-                    configuration.dependsOn || []
-                )}
-            )
-
-            if (error)
-                void log.error(
-                    `Failed to compile "${typeName}" "${name}": ${error}`
-                )
-
-            configuration[type as 'transformer'] = (
-                value: unknown
-            ): unknown => {
-                try {
-                    return templateFunction(
-                        this.actionResults,
-
-                        this.determineStateURL,
-                        this.determinedTargetURL,
-
-                        this.getData,
-
-                        this.initialResponse,
-                        this.latestResponse,
-                        this.response,
-
-                        this.onceSubmitted,
-                        this.pending,
-                        this.invalid,
-                        this.valid,
-                        this.invalidConstraint,
-
-                        this.queryParameters,
-
-                        this.message,
-
-                        this.scope,
-
-                        ...UTILITY_SCOPE_VALUES,
-
-                        configuration,
-                        value,
-                        ...this._evaluationResults,
-                        ...(configuration.dependsOn || [])
-                            .map((name: string): InputConfiguration =>
-                                this.inputConfigurations[name]
-                            )
-                    )
-                } catch (error) {
-                    void log.warn(
-                        `Failed running "${typeName}" "${code}" for field`,
-                        `field "${name}" with bound names`,
-                        `"${scopeNames.join('", "')}": "${represent(error)}".`
-                    )
-                }
-
-                return value
-            }
-        }
+        preCompileExpressions(this, name, type)
     }
     /**
      * Pre-compiles specified given dynamic extend expressions for a given
@@ -1320,377 +1255,32 @@ export class AgileForm<
      * @param name - Field name to pre-compile their expression.
      */
     preCompileDynamicExtendStructure(name: string): void {
-        const configuration: InputConfiguration = this.inputConfigurations[name]
-
-        if (!configuration.dynamicExtendExpressions)
-            return
-
-        configuration.dynamicExtend = {}
-        for (const [subName, expression] of Object.entries(
-            configuration.dynamicExtendExpressions
-        )) {
-            const code: ((event: Event, scope: unknown) => unknown) | string =
-                expression
-
-            const originalScopeNames: Array<string> =
-                this.self.baseScopeNames.concat(
-                    'event',
-                    'eventName',
-                    'scope',
-                    'selfName',
-                    'self',
-                    this.evaluations.map(
-                        (evaluation: Evaluation): string => evaluation[0]
-                    ),
-                    configuration.dependsOn || []
-                )
-            let scopeNames: Array<string>
-            let templateFunction: TemplateFunction<unknown>
-
-            if (typeof code === 'string') {
-                const result: CompilationResult<unknown> =
-                    compile<unknown>(code, {scope: originalScopeNames})
-
-                scopeNames = result.scopeNames
-                templateFunction = result.templateFunction
-
-                if (result.error)
-                    void log.error(
-                        `Failed to compile "dynamicExtendExpression" for`,
-                        `property "${subName}" in field "${name}":`,
-                        result.error
-                    )
-            } else
-                scopeNames = originalScopeNames.map((name: string): string =>
-                    convertToValidVariableName(name)
-                )
-
-            configuration.dynamicExtend[subName] = (event: Event): unknown => {
-                const scope: Mapping<unknown> = {}
-                const context: Array<unknown> = [
-                    this.actionResults,
-
-                    this.determineStateURL,
-                    this.determinedTargetURL,
-
-                    this.getData,
-
-                    this.initialResponse,
-                    this.latestResponse,
-                    this.response,
-
-                    this.onceSubmitted,
-                    this.pending,
-                    this.invalid,
-                    this.valid,
-                    this.invalidConstraint,
-
-                    this.queryParameters,
-
-                    this.message,
-
-                    this.scope,
-
-                    ...UTILITY_SCOPE_VALUES,
-
-                    event,
-                    this.determineEventName(event),
-                    scope,
-                    name,
-                    configuration,
-                    ...this._evaluationResults,
-                    ...(configuration.dependsOn || [])
-                        .map((name: string): InputConfiguration =>
-                            this.inputConfigurations[name]
-                        )
-                ]
-
-                let index = 0
-                for (const name of scopeNames) {
-                    scope[name] = context[index]
-                    index += 1
-                }
-
-                try {
-                    return isFunction(code) ?
-                        code(event, scope) :
-                        templateFunction(...context)
-                } catch (error) {
-                    void log.error(
-                        `Failed running "dynamicExtendExpression"`,
-                        `"${code as string}" for property "${subName}" in`,
-                        `field "${name}" with bound names`,
-                        `"${scopeNames.join('", "')}": "${represent(error)}".`
-                    )
-                }
-            }
-        }
+        preCompileDynamicExtendStructure(this, name)
     }
     /**
      * Pre-compiles all specified action expressions.
      */
     preCompileActions(): void {
-        const originalScopeNames: Array<string> = this.self.baseScopeNames
-            .concat(
-                'event',
-                'action',
-                this.evaluations.map(
-                    (evaluation: Evaluation): string => evaluation[0]
-                ),
-                this.inputNames
-            )
-
-        for (const [name, action] of Object.entries(
-            this.resolvedConfiguration.actions
-        )) {
-            if (!action.name)
-                action.name = name
-
-            const code: string = action.code
-            if (!action.run && code.trim() === 'fallback')
-                continue
-
-            const {error, scopeNames, templateFunction} =
-                compile(code, {scope: originalScopeNames})
-            if (error)
-                void log.error(
-                    `Failed to compile action expression "${name}": ${error}`
-                )
-
-            action.run = async (
-                event: Event, action: Action
-            ): Promise<void> => {
-                try {
-                    const result: unknown = templateFunction(
-                        this.actionResults,
-
-                        this.determineStateURL,
-                        this.determinedTargetURL,
-
-                        this.getData,
-
-                        this.initialResponse,
-                        this.latestResponse,
-                        this.response,
-
-                        this.onceSubmitted,
-                        this.pending,
-                        this.invalid,
-                        this.valid,
-                        this.invalidConstraint,
-
-                        this.queryParameters,
-
-                        this.message,
-
-                        this.scope,
-
-                        ...UTILITY_SCOPE_VALUES,
-
-                        event,
-                        action,
-
-                        ...this._evaluationResults,
-                        ...this.inputNames.map((
-                            name: string
-                        ): InputConfiguration => this.inputConfigurations[name])
-                    )
-
-                    this.actionResults[name] =
-                        isObject(result) &&
-                        ((v: object): v is Promise<unknown> => 'then' in v)(
-                            result
-                        ) ?
-                            await result :
-                            result
-                } catch (error) {
-                    void log.error(
-                        `Failed running action "${name}" expression`,
-                        `"${code}" with bound names`,
-                        `"${scopeNames.join('", "')}": "${represent(error)}".`
-                    )
-                }
-            }
-        }
+        preCompileActions(this)
     }
     /**
      * Pre-compiles all specified target action expressions.
      */
     preCompileTargetActions(): void {
-        const originalScopeNames: Array<string> = this.self.baseScopeNames
-            .concat(
-                this.evaluations.map(
-                    (evaluation: Evaluation): string => evaluation[0]
-                ),
-                this.inputNames
-            )
-
-        for (const [name, action] of Object.entries(
-            this.resolvedConfiguration.targetActions
-        )) {
-            if (!action.name)
-                action.name = name
-
-            const code: string = action.code
-            if (!action.indicator && code.trim() === 'fallback')
-                continue
-
-            const {error, scopeNames, templateFunction} =
-                compile(code, {scope: originalScopeNames})
-            if (error)
-                void log.error(
-                    `Failed to compile target action expression "${name}":`,
-                    error
-                )
-
-            action.indicator = (): unknown => {
-                try {
-                    return templateFunction(
-                        this.actionResults,
-
-                        this.determineStateURL,
-                        this.determinedTargetURL,
-
-                        this.getData,
-
-                        this.initialResponse,
-                        this.latestResponse,
-                        this.response,
-
-                        this.onceSubmitted,
-                        this.pending,
-                        this.invalid,
-                        this.valid,
-                        this.invalidConstraint,
-
-                        this.queryParameters,
-
-                        this.message,
-
-                        this.scope,
-
-                        ...UTILITY_SCOPE_VALUES,
-
-                        ...this._evaluationResults,
-                        ...this.inputNames.map((
-                            name: string
-                        ): InputConfiguration => this.inputConfigurations[name])
-                    )
-                } catch (error) {
-                    void log.error(
-                        `Failed running target action "${name}" expression`,
-                        `"${code}" with bound names`,
-                        `"${scopeNames.join('", "')}": "${represent(error)}".`
-                    )
-                }
-            }
-        }
+        preCompileTargetActions(this)
     }
     /**
      * Pre-compiles all specified generic evaluations.
      */
     preCompileGenericEvaluations(): void {
-        this.evaluations = []
-
-        const names: Array<string> =
-            this.evaluations.map((evaluation: Evaluation): string =>
-                evaluation[0]
-            )
-
-        for (
-            const evaluation of this.resolvedConfiguration.evaluations as
-                Array<Evaluation>
-        ) {
-            const [name, code] = evaluation
-
-            if (typeof code !== 'string') {
-                this.evaluations.push([name, code])
-                names.push(name)
-
-                continue
-            }
-
-            const {error, scopeNames, templateFunction} = compile(
-                code,
-                {scope: this.self.baseScopeNames.concat(
-                    names, this.inputNames
-                )}
-            )
-            if (error)
-                void log.error(
-                    `Failed to compile generic expression "${name}": ${error}`
-                )
-
-            /*
-                NOTE: An expression cannot reference itself; so we are adding
-                corresponding scope name after compiling (successfully).
-            */
-            names.push(name)
-
-            this.evaluations.push([name, (): unknown => {
-                try {
-                    return templateFunction(
-                        this.actionResults,
-
-                        this.determineStateURL,
-                        this.determinedTargetURL,
-
-                        this.getData,
-
-                        this.initialResponse,
-                        this.latestResponse,
-                        this.response,
-
-                        this.onceSubmitted,
-                        this.pending,
-                        this.invalid,
-                        this.valid,
-                        this.invalidConstraint,
-
-                        this.queryParameters,
-
-                        this.message,
-
-                        this.scope,
-
-                        ...UTILITY_SCOPE_VALUES,
-
-                        ...this._evaluationResults,
-                        ...this.inputNames.map(
-                            (name: string): InputConfiguration =>
-                                this.inputConfigurations[name]
-                        )
-                    )
-                } catch (error) {
-                    void log.error(
-                        `Failed running generic expression "${name}"`,
-                        `"${code}" with bound names`,
-                        `"${scopeNames.join('", "')}": "${represent(error)}"`
-                    )
-                }
-            }])
-        }
+        preCompileGenericEvaluations(this)
     }
     /**
      * Pre-compiles all specified expressions given by the current
      * configuration.
      */
     preCompileConfigurationExpressions() {
-        this.preCompileGenericEvaluations()
-        this.preCompileActions()
-        this.preCompileTargetActions()
-
-        for (const [name, configuration] of Object.entries(
-            this.inputConfigurations
-        )) {
-            configuration.dependsOn =
-                ([] as Array<string>).concat(configuration.dependsOn || [])
-
-            for (const type of ['serializer', 'transformer', 'showIf'])
-                this.preCompileExpressions(name, type)
-
-            this.preCompileDynamicExtendStructure(name)
-        }
+        preCompileConfigurationExpressions(this)
     }
     /// endregion
     /// region initialize/submit/reset actions
@@ -1699,26 +1289,7 @@ export class AgileForm<
      * @returns Scope.
      */
     determineConfigurationEvaluationScope(): Mapping<unknown> {
-        return {
-            ...UTILITY_SCOPE,
-            determineStateURL: this.determineStateURL,
-            queryParameters: this.queryParameters,
-
-            ...Object.fromEntries(
-                this.evaluations
-                    .map((evaluation: Evaluation): string => evaluation[0])
-                    .map((name: string, index: number): [string, unknown] =>
-                        [name, this._evaluationResults[index]]
-                    )
-            ),
-
-            ...Object.fromEntries(this.inputNames.map(
-                (name: string): [string, InputConfiguration] =>
-                    [name, this.inputConfigurations[name]]
-            )),
-
-            ...this.resolvedConfiguration
-        }
+        return determineConfigurationEvaluationScope(this)
     }
     /**
      * Determines the scope for template evaluations. It contains the form
@@ -1727,50 +1298,7 @@ export class AgileForm<
      * @returns Scope.
      */
     determineTemplateEvaluationScope(): Mapping<unknown> {
-        const scope: Mapping<unknown> = {}
-        const keys: Array<string> = this.self.baseScopeNames.concat(
-            this.evaluations.map(
-                (evaluation: Evaluation): string => evaluation[0]
-            ),
-            this.inputNames
-        )
-
-        const values: Array<unknown> = [
-            this.actionResults,
-
-            this.determineStateURL,
-            this.determinedTargetURL,
-
-            this.getData,
-
-            this.initialResponse,
-            this.latestResponse,
-            this.response,
-
-            this.onceSubmitted,
-            this.pending,
-            this.invalid,
-            this.valid,
-            this.invalidConstraint,
-
-            this.queryParameters,
-
-            this.message,
-
-            this.scope,
-
-            ...UTILITY_SCOPE_VALUES,
-
-            ...this._evaluationResults,
-            ...this.inputNames.map((name: string): InputConfiguration =>
-                this.inputConfigurations[name]
-            )
-        ]
-
-        for (let index = 0; index < keys.length; index += 1)
-            scope[keys[index]] = values[index]
-
-        return scope
+        return determineTemplateEvaluationScope(this)
     }
     /**
      * Can be triggered vie provided action condition. Can for example retrieve
