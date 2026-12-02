@@ -18,7 +18,6 @@
 */
 // region imports
 import type {
-    EvaluationResult,
     Mapping,
     Offset,
     PlainObject,
@@ -52,19 +51,16 @@ import {
     camelCaseToDelimited,
     copy,
     debounce,
-    evaluate,
     evaluateAsyncDynamicData,
     evaluateSelector,
     evaluateDynamicData,
     getURLParameter,
     globalContext,
     isFunction,
-    isObject,
     KEYBOARD_CODES,
     Lock,
     represent,
-    timeout,
-    UTILITY_SCOPE_VALUES
+    timeout
 } from 'clientnode'
 import {object} from 'clientnode/property-types'
 import property from 'web-component-wrapper/decorator'
@@ -102,6 +98,17 @@ import {
     registerActionListener,
     setGroupSpecificConfigurations
 } from './agileFormParts/specification'
+import {
+    doRequest,
+    doSubmit,
+    getData,
+    handleInvalidSubmittedInput,
+    handleUnsuccessfulSentRequest,
+    handleValidSentData,
+    handleValidSubmittedInput,
+    mapTargetNames,
+    resetAllHiddenNonPersistentInputs
+} from './agileFormParts/submit'
 import {
     updateReCaptchaFallbackToken, updateReCaptchaToken
 } from './agileFormParts/reCaptcha'
@@ -1046,14 +1053,7 @@ export class AgileForm<
      * @returns A promise resolving to nothing.
      */
     async resetAllHiddenNonPersistentInputs(): Promise<void> {
-        for (const [name, configuration] of Object.entries(
-            this.inputConfigurations
-        ))
-            if (
-                !configuration.shown &&
-                configuration.valuePersistence !== 'persistent'
-            )
-                await this.resetInput(name)
+        await resetAllHiddenNonPersistentInputs(this)
     }
     /**
      * Retrieves current raw data from given input fields and retrieves invalid
@@ -1061,75 +1061,8 @@ export class AgileForm<
      * @returns An object containing raw data and a list of invalid input
      * fields.
      */
-    getData = (): ResponseResult => {
-        const data: Mapping<unknown> = {}
-        const invalidInputNames: Array<string> = []
-
-        for (const [name, configuration] of Object.entries(
-            this.inputConfigurations
-        ))
-            if (!name.includes('.')) {
-                const value: unknown =
-                    configuration.transformer ?
-                        configuration.transformer(configuration.value) :
-                        configuration.value
-
-                if (configuration.shown && configuration.domNode?.invalid)
-                    invalidInputNames.push(name)
-
-                if (name && ![null, undefined].includes(value as null))
-                    if (
-                        typeof value === 'object' &&
-                        Object.prototype.hasOwnProperty.call(
-                            configuration, 'dataMapping'
-                        )
-                    ) {
-                        const scope: Mapping<unknown> = {
-                            ...value,
-                            data,
-                            inputConfigurations: this.inputConfigurations,
-                            name,
-                            item: value
-                        }
-
-                        if (typeof configuration.dataMapping === 'string') {
-                            const evaluated: EvaluationResult = evaluate(
-                                configuration.dataMapping, {scope}
-                            )
-
-                            if (evaluated.error)
-                                throw new Error(evaluated.error)
-
-                            data[name] = evaluated.result
-                        } else
-                            for (const [subName, expression] of Object.entries(
-                                configuration.dataMapping as Mapping
-                            )) {
-                                const evaluated: EvaluationResult =
-                                    evaluate(expression, {scope})
-
-                                if (evaluated.error)
-                                    throw new Error(evaluated.error)
-
-                                data[subName] = evaluated.result
-                            }
-                    } else if (Array.isArray(value))
-                        if (value.every((item: unknown): boolean =>
-                            isObject(item) &&
-                            Object.prototype.hasOwnProperty.call(item, 'value')
-                        ))
-                            data[name] =
-                                value.map((item: {value: unknown}): unknown =>
-                                    item.value
-                                )
-                        else
-                            data[name] = value
-                    else
-                        data[name] = value
-            }
-
-        return {data, invalidInputNames}
-    }
+    getData = (): ResponseResult =>
+        getData(this)
     /**
      * Sets a global validation message and scrolls to the first invalid field.
      * @param _data - Data given by the form.
@@ -1138,19 +1071,7 @@ export class AgileForm<
     handleInvalidSubmittedInput(
         _data: Mapping<unknown>, invalidInputNames: Array<string>
     ) {
-        this.updateMessageBox(
-            'The following inputs are invalid "' +
-            `${invalidInputNames.join('", "')}".`
-        )
-
-        const invalidInputs: Array<AnnotatedInputDomNode> = Array.from(
-            this.hostDomNode.querySelectorAll(
-                `[name="${invalidInputNames.join('"], [name="')}"]`
-            )
-        )
-
-        if (invalidInputs.length)
-            void this.scrollAndFocus(invalidInputs[0])
+        handleInvalidSubmittedInput(this, _data, invalidInputNames)
     }
     /**
      * Handle valid sent data and redirects to the corresponding specified
@@ -1161,42 +1082,7 @@ export class AgileForm<
      * @returns Redirection target.
      */
     handleValidSentData(data: Mapping<unknown>, newWindow = false): string {
-        this.triggerEvent(
-            'submitSuccessful',
-            {reference: {request: data, response: this.response?.data}}
-        )
-
-        let fallbackTarget = ''
-
-        this.runEvaluations()
-
-        for (const [name, action] of Object.entries(
-            this.resolvedConfiguration.targetActions
-        ))
-            if (name !== 'initialize')
-                if (action.code === 'fallback')
-                    fallbackTarget = action.target.trim()
-                else {
-                    const target: null | string =
-                        this.resolveTargetAction(action, name)
-
-                    if (typeof target === 'string') {
-                        if (newWindow)
-                            window.open(target)
-                        else
-                            location.href = target
-
-                        return target
-                    }
-                }
-
-        if (fallbackTarget) {
-            location.href = fallbackTarget
-
-            return fallbackTarget
-        }
-
-        return ''
+        return handleValidSentData(this, data, newWindow)
     }
     /**
      * Handles invalid sent data by setting a message and tracking resulting
@@ -1207,50 +1093,7 @@ export class AgileForm<
     handleUnsuccessfulSentRequest(
         response: FormResponse, rawData: null | PlainObject
     ): void {
-        if (response.status === 406)
-            // NOTE: We have an invalid e-mail address.
-            this.triggerEvent(
-                'serverEMailAddressInvalid',
-                {reference: {request: rawData, response: response.data}}
-            )
-        else if ([401, 403].includes(response.status))
-            // NOTE: We have an unauthenticated request.
-            this.triggerEvent(
-                'serverAuthenticationInvalid',
-                {reference: {request: rawData, response: response.data}}
-            )
-        else if (response.status === 420) {
-            if (this.updateReCaptchaFallbackToken())
-                void this.scrollAndFocus(
-                    this.reCaptchaFallbackInput as AnnotatedDomNode
-                )
-
-            if (this.reCaptchaFallbackRendered)
-                // NOTE: We had an unsuccessful re-captcha challenge.
-                this.triggerEvent(
-                    'reCaptchaFallbackCheckFailed',
-                    {reference: {request: rawData, response: response.data}}
-                )
-            else
-                this.triggerEvent(
-                    'reCaptchaCheckFailed',
-                    {reference: {request: rawData, response: response.data}}
-                )
-        } else if (response.status === 428)
-            // NOTE: We have sent an outdated form.
-            this.triggerEvent(
-                'serverFormOutdated',
-                {reference: {request: rawData, response: response.data}}
-            )
-        else
-            // NOTE: Unexpected server error.
-            this.triggerEvent(
-                'serverUnexpected',
-                {reference: {
-                    request: rawData,
-                    response: response.data || null
-                }}
-            )
+        handleUnsuccessfulSentRequest(this, response, rawData)
     }
     /**
      * Sends a request to provided target configuration and triggers different
@@ -1263,102 +1106,7 @@ export class AgileForm<
     async doRequest(
         target: TargetConfiguration, rawData: null | PlainObject = null
     ): Promise<null | FormResponse> {
-        // region convert header configuration to header object
-        if (Headers as unknown && target.options?.headers) {
-            const headers: Headers = new Headers()
-            if (!(target.options.headers instanceof Headers))
-                for (const [name, header] of Object.entries(
-                    target.options.headers as Mapping
-                ))
-                    if (
-                        ['boolean', 'number', 'string'].includes(
-                            typeof header
-                        ) &&
-                        (typeof header !== 'string' || header.trim())
-                    )
-                        headers.set(name, header)
-
-            target.options.headers = headers
-        }
-        // endregion
-
-        if (target.options?.body && typeof target.options.body !== 'string')
-            target.options.body = JSON.stringify(target.options.body)
-
-        let response: FormResponse
-
-        void this.updateReCaptchaToken()
-
-        try {
-            response = await fetch(target.url, target.options || {}) as
-                unknown as
-                FormResponse
-        } catch (error) {
-            const statusText: string = represent(error)
-
-            void log.warn(`Could not request "${target.url}" "${statusText}".`)
-
-            response = {
-                ...target.options,
-                data: {},
-                headers: new Headers(),
-                ok: false,
-                redirected: false,
-                status: 0,
-                statusText,
-                url: target.url
-            } as
-                unknown as
-                FormResponse
-        }
-
-        try {
-            let responseString: string = await (response).text()
-            if (responseString.startsWith(
-                this.resolvedConfiguration.securityResponsePrefix
-            ))
-                responseString = responseString.substring(
-                    this.resolvedConfiguration.securityResponsePrefix.length
-                )
-
-            response.data = JSON.parse(responseString) as PlainObject
-            response.data = evaluateSelector(
-                this.resolvedConfiguration.responseDataWrapperSelector.path,
-                response.data,
-                {
-                    skipMissingLevel:
-                        this.resolvedConfiguration
-                            .responseDataWrapperSelector
-                            .skipMissingLevel
-                }
-            )
-        } catch (error) {
-            void log.warn(
-                `Given response could not be interpret as json`,
-                `"${represent(error)}".`
-            )
-        }
-
-        if (response.ok && response.data) {
-            if (
-                response.data.result &&
-                [401, 403, 407].includes(response.status)
-            )
-                // NOTE: We have an unauthenticated request.
-                this.triggerEvent(
-                    'serverAuthenticationInvalid',
-                    {reference: {
-                        request: rawData,
-                        response: response.data
-                    }}
-                )
-
-            return response
-        }
-
-        this.handleUnsuccessfulSentRequest(response, rawData)
-
-        return null
+        return doRequest(this, target, rawData)
     }
     /**
      * Send given data to server und interpret response.
@@ -1371,56 +1119,7 @@ export class AgileForm<
     async handleValidSubmittedInput(
         event: Event, data: Mapping<unknown>, newWindow = false
     ): Promise<void> {
-        this.triggerEvent('validSubmit', {reference: data})
-        // region prepare request
-        this.runEvaluations()
-
-        this.resolvedConfiguration.data = data
-        this.resolvedConfiguration.targetData = this.mapTargetNames(data)
-
-        const evaluationOptions =
-            {scope: this.determineConfigurationEvaluationScope()}
-        const target: null | TargetConfiguration =
-            await evaluateAsyncDynamicData(
-                evaluateDynamicData(
-                    copy(this.resolvedConfiguration.target), evaluationOptions
-                ),
-                evaluationOptions
-            )
-        // endregion
-        if (target.url) {
-            this.determinedTargetURL = target.url
-
-            this.latestResponse = this.response = null
-
-            await this.startBackgroundProcess(event)
-
-            // region trigger request
-            this.latestResponse =
-                this.response =
-                await this.doRequest(target, data as PlainObject)
-            if (this.response && this.response.ok && this.response.data)
-                /*
-                    NOTE: When redirecting to new page on the current active
-                    window we can ignore HTML representation updates.
-                */
-                if (this.handleValidSentData(data, newWindow) && !newWindow)
-                    /*
-                        NOTE: We do not want to show something if a redirection
-                        happens in current browser instance.
-                    */
-                    return
-            // endregion
-        } else {
-            this.determinedTargetURL = null
-
-            await this.startBackgroundProcess(event)
-
-            if (this.resolvedConfiguration.debug)
-                void log.debug('Retrieved data:', represent(data))
-        }
-
-        await this.stopBackgroundProcess(event)
+        await handleValidSubmittedInput(this, event, data, newWindow)
     }
     /**
      * Maps given field names to endpoint's expected ones.
@@ -1428,168 +1127,16 @@ export class AgileForm<
      * @returns Resulting transformed data.
      */
     mapTargetNames(data: Mapping<unknown>): Mapping<unknown> {
-        const result: Mapping<unknown> = {}
-
-        for (const [name, value] of Object.entries(data))
-            if (
-                Object.prototype.hasOwnProperty.call(
-                    this.inputConfigurations, name
-                ) &&
-                Object.prototype.hasOwnProperty.call(
-                    this.inputConfigurations[name], 'target'
-                )
-            ) {
-                if (
-                    typeof this.inputConfigurations[name].target ===
-                        'string' &&
-                    (this.inputConfigurations[name].target).length
-                )
-                    result[this.inputConfigurations[name].target] =
-                        value
-            } else
-                result[name] = value
-
-        return result
+        return mapTargetNames(this, data)
     }
     /**
      * Check the validation state of all content-projected inputs, represents
      * overall validation state, and sends data to the configured target.
      * @param event - Triggered event object.
+     * @returns A promise resolving when submission has finished.
      */
-    doSubmit = async (event: KeyboardEvent | MouseEvent): Promise<void> => {
-        try {
-            event.preventDefault()
-            event.stopPropagation()
-
-            if (this.submitted || this.pending)
-                return
-
-            this.invalid = true
-            this.invalidConstraint = null
-            this.valid = !this.invalid
-
-            const target: EventTarget | null = this.submitButtons.length ?
-                this.submitButtons[0] :
-                event.target
-            const newWindow: boolean = target ?
-                (target as HTMLElement).getAttribute('target') === '_blank' :
-                false
-
-            this.setAttribute('submitted', '')
-            if (this.reCaptchaFallbackRendered)
-                this.setAttribute('re-captcha-fallback-rendered', '')
-
-            this.runEvaluations()
-
-            await this.resetAllHiddenNonPersistentInputs()
-
-            const {data, invalidInputNames} = this.getData()
-
-            if (invalidInputNames.length) {
-                // Trigger input components to present their validation state.
-                for (const {domNodes} of Object.values(
-                    this.inputConfigurations
-                ))
-                    for (const domNode of domNodes)
-                        domNode.showInitialValidationState = true
-                this.handleInvalidSubmittedInput(data, invalidInputNames)
-            } else if (
-                this.reCaptchaFallbackRendered &&
-                this.reCaptchaFallbackInput?.hasAttribute('invalid')
-            ) {
-                this.updateMessageBox('Please do the re-captcha challenge.')
-
-                void this.scrollAndFocus(this.reCaptchaFallbackInput)
-            } else {
-                this.resolvedConfiguration.reCaptcha.token =
-                    (await this.reCaptchaPromise) || ''
-
-                this.onceSubmitted = this.submitted = true
-
-                this.invalid = false
-                this.valid = !this.invalid
-
-                const fieldValues: Array<InputConfiguration> =
-                    this.inputNames.map((name: string): InputConfiguration =>
-                        this.inputConfigurations[name]
-                    )
-                const values: Array<unknown> = [
-                    this.actionResults,
-
-                    this.determineStateURL,
-                    this.determinedTargetURL,
-
-                    this.getData,
-
-                    this.initialResponse,
-                    this.latestResponse,
-                    this.response,
-
-                    this.onceSubmitted,
-                    this.pending,
-                    this.invalid,
-                    this.valid,
-                    this.invalidConstraint,
-
-                    this.queryParameters,
-
-                    this.message,
-
-                    this.scope,
-
-                    ...UTILITY_SCOPE_VALUES,
-
-                    ...fieldValues
-                ]
-                const scope: Mapping<unknown> = this.self.baseScopeNames
-                    .concat(this.inputNames)
-                    .reduce(
-                        (
-                            scope: Mapping<unknown>,
-                            name: string,
-                            index: number
-                        ): Mapping<unknown> => {
-                            scope[name] = values[index]
-                            return scope
-                        },
-                        {}
-                    )
-
-                for (
-                    const constraint of this.resolvedConfiguration.constraints
-                ) {
-                    const evaluatedConstraint: EvaluationResult =
-                        evaluate(constraint.evaluation, {scope})
-                    if (evaluatedConstraint.error)
-                        throw new Error(evaluatedConstraint.error)
-                    if (!evaluatedConstraint.result) {
-                        this.updateMessageBox(constraint.description)
-
-                        this.invalid = true
-                        this.invalidConstraint = constraint
-                        this.valid = !this.invalid
-
-                        break
-                    }
-                }
-
-                if (this.valid) {
-                    this.updateMessageBox(null)
-
-                    await this.handleValidSubmittedInput(
-                        event, data, newWindow
-                    )
-                } else
-                    this.triggerEvent(
-                        'invalidSubmit', {reference: {data, invalidInputNames}}
-                    )
-
-                this.submitted = false
-            }
-        } catch (error) {
-            void log.warn(`Submitting failed: ${represent(error)}`)
-        }
-    }
+    doSubmit = (event: KeyboardEvent | MouseEvent): Promise<void> =>
+        doSubmit(this, event)
     /// endregion
     /// region inter-component interaction
     /**
