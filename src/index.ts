@@ -42,7 +42,6 @@ import type {
     Evaluation,
     FormResponse,
     GivenEvaluations,
-    GivenNamedEvaluations,
     GroupSpecification,
     IndicatorFunction,
     InputAnnotation,
@@ -75,19 +74,32 @@ import {
     isPlainObject,
     KEYBOARD_CODES,
     Lock,
-    Logger,
     mask,
     represent,
     timeout,
     UTILITY_SCOPE,
-    UTILITY_SCOPE_NAMES,
     UTILITY_SCOPE_VALUES
 } from 'clientnode'
 import {object} from 'clientnode/property-types'
 import property from 'web-component-wrapper/decorator'
 import Web from 'web-component-wrapper/Web'
+
+import {
+    BASE_SCOPE_NAMES,
+    DEFAULT_CONFIGURATION,
+    getConfigurationFromURL,
+    INPUT_VALUE_MAPPING,
+    KNOWN_PROPERTY_ORDERING,
+    mergeConfiguration,
+    normalizeConfiguration,
+    normalizeEvaluations,
+    normalizeURLConfiguration,
+    resolveConfiguration,
+    SPECIFICATION_TO_PROPERTY_MAPPING
+} from './agileFormParts/configuration'
+import {log} from './agileFormParts/environment'
 // endregion
-export const log = new Logger({name: 'agile-form'})
+export {log}
 // region components
 /**
  * Form handler which accepts a various number of content projected dom nodes
@@ -161,185 +173,18 @@ export class AgileForm<
     EvaluationScope extends Mapping<unknown> = Mapping<unknown>
 > extends Web<TElement, ExternalProperties, InternalProperties> {
     // region properties
-    static baseScopeNames = [
-        'actionResults',
-
-        'determineStateURL',
-        'determinedTargetURL',
-
-        'getData',
-
-        'initialResponse',
-        'latestResponse',
-        'response',
-
-        'submitted',
-        'pending',
-        'invalid',
-        'valid',
-        'invalidConstraint',
-
-        'queryParameters',
-
-        'stateMessage',
-
-        'scope',
-
-        ...UTILITY_SCOPE_NAMES
-    ]
+    static baseScopeNames = BASE_SCOPE_NAMES
     static content = '<form novalidate><slot></slot></form>'
-    static defaultConfiguration: RecursiveEvaluateable<Configuration> = {
-        actions: {},
-        targetActions: {},
-
-        animation: true,
-        changedEventNameMapping: {
-            button: 'click',
-            default: 'change'
-        },
-        constraints: [],
-        data: null,
-        debug: false,
-        evaluations: [],
-        initializeTarget: {
-            options: {method: 'GET'},
-            url: ''
-        },
-        inputs: {},
-        name: 'aForm',
-        offsetInPixel: 85,
-        reCaptcha: {
-            action: {
-                action: 'aForm'
-            },
-            key: {
-                v2: '',
-                v3: ''
-            },
-            secret: '',
-            skip: false,
-            token: ''
-        },
-        responseDataWrapperSelector: {
-            skipMissingLevel: true,
-            path: 'data'
-        },
-        securityResponsePrefix: `)]}',`,
-        selector: {
-            groups: '.agile-form__group',
-            inputs: `
-                button[name], button[data-name],
-
-                file-input, text-input, generic-inputs,
-                checkbox-input, slider-input, input,
-
-                select, textarea
-            `.replace(/\n+/g, ' ').replace(/  +/g, ' '),
-            reCaptchaFallbackInput: '.agile-form__re-captcha-fallback',
-
-            spinner: 'circular-spinner',
-            statusMessageBoxes: '.agile-form__status-message',
-
-            submitButtons:
-                'button[submit], button[data-submit], [type=submit]',
-            clearButtons: 'button[clear], button[data-clear]',
-            resetButtons: 'button[reset], button[data-reset], [type=reset]',
-            truncateButtons: 'button[truncate], button[data-truncate]'
-        },
-        showAll: false,
-        tag: {
-            secret: '',
-            values: []
-        },
-        target: {
-            options: {
-                body: {__evaluate__: 'targetData'} as
-                    unknown as
-                    RequestInit['body'],
-                cache: 'no-cache',
-                /*
-                    NOTE: Send user credentials (cookies, basic http
-                    authentication, etc.), even for cross-origin calls.
-                */
-                credentials: 'include',
-                headers: {
-                    Accept: 'application/json',
-                    'Content-Type': 'application/json',
-                    'G-Recaptcha-Response': {
-                        __evaluate__: 'reCaptcha.token'
-                    },
-                    'G-Recaptcha-Skip': {
-                        __evaluate__: 'reCaptcha.skip'
-                    },
-                    'G-Recaptcha-Skip-Secret': {
-                        __evaluate__: 'reCaptcha.secret '
-                    }
-                } as unknown as Mapping,
-                // NOTE: Not yet supported by chrome: keepalive: keepalive
-                method: 'PUT',
-                mode: 'cors',
-                redirect: 'follow'
-            },
-            url: ''
-        },
-        targetData: null,
-        urlConfigurationMask: {
-            exclude: false,
-            include: {
-                reCaptcha: {
-                    secret: true,
-                    skip: true
-                },
-
-                tag: true,
-                tags: true
-            }
-        },
-        urlConfigurationCharacterLimit: 800,
-        version: 1
-    }
+    static defaultConfiguration: RecursiveEvaluateable<Configuration> =
+        DEFAULT_CONFIGURATION
     static doRender = true
-    static inputValueMapping: Mapping<(value: unknown) => unknown> = {
-        'slider-input': (value: unknown): number =>
-            typeof value === 'number' ? value : 0
-    }
+    static inputValueMapping: Mapping<(value: unknown) => unknown> =
+        INPUT_VALUE_MAPPING
     static specificationToPropertyMapping: Mapping<{
         invert?: boolean
         name: string
-    }> = {
-        /*
-            e.g.:
-
-            nullable: {
-                invert: true,
-                name: 'required'
-            }
-        */
-        }
-    static knownPropertyOrdering = [
-        'model',
-        'name',
-        'type',
-        'maximum',
-        'minimum',
-        'maximumLength',
-        'maximum-length',
-        'minimumLength',
-        'minimum-length',
-        'pattern',
-        'invertedPattern',
-        'inverted-pattern',
-        'emptyEqualsNull',
-        'empty-equals-null',
-        'required',
-        'selection',
-        'suggestionCreator',
-        'suggestion-creator',
-        'suggestSelection',
-        'suggest-selection',
-        'default',
-        'initialValue'
-    ]
+    }> = SPECIFICATION_TO_PROPERTY_MAPPING
+    static knownPropertyOrdering = KNOWN_PROPERTY_ORDERING
     static scrollAndFocusTimeoutInMilliseconds = 1000
     static maximumNumberOfInputChangesPerUpdate = 1000
     static _name = 'AgileForm'
@@ -864,86 +709,13 @@ export class AgileForm<
     /// region configuration
     /**
      * Normalizes given url configuration to support deprecated formats.
-     * 1. Alias top level configuration key "model" to "inputs".
-     * 2. Respect top level property configuration (not having a nested
-     *    "properties" key in the input configuration).
-     * 3. Alias top level input property configuration "mutable" and "writable"
-     *    into properties top level inverted "disabled" configuration.
-     * 4. Alias top level input property configuration "nullable" into
-     *    properties top level inverted "required" configuration.
      * @param configuration - Configuration object to normalize.
      * @returns Normalized configuration.
      */
     static normalizeURLConfiguration(
         configuration: PlainObject
     ): RecursivePartial<Configuration> {
-        const currentConfiguration: PlainObject = copy(configuration)
-
-        // Consolidate aliases for "input" configuration item.
-        const inputs: Mapping<RecursivePartial<InputConfiguration>> =
-            currentConfiguration.inputs as
-                Mapping<RecursivePartial<InputConfiguration>> | undefined ||
-            {}
-        if (currentConfiguration.model) {
-            extend(
-                true,
-                inputs,
-                currentConfiguration.model as
-                    Mapping<RecursivePartial<InputConfiguration>>
-            )
-
-            delete currentConfiguration.model
-        }
-
-        /*
-            Normalize deprecated top-level input configurations into
-            "properties" configuration.
-        */
-        for (const input of Object.values(inputs)) {
-            if (!input.properties)
-                input.properties = {}
-
-            for (const key of ['selection', 'value'] as const)
-                if (Object.prototype.hasOwnProperty.call(input, key)) {
-                    (input.properties as InputAnnotation)[
-                        key as 'value'
-                    ] = (input as InputAnnotation)[key as 'value']
-
-                    delete (input as {
-                        selection?: unknown
-                        value?: unknown
-                    })[key]
-                }
-
-            if (Object.prototype.hasOwnProperty.call(input, 'nullable')) {
-                (input.properties as InputAnnotation).required =
-                    !(input as {nullable?: boolean}).nullable
-
-                delete (input as {nullable?: boolean}).nullable
-            }
-
-            for (const key of ['mutable', 'writable'] as const)
-                if (Object.prototype.hasOwnProperty.call(input, key)) {
-                    (input.properties as InputAnnotation)
-                        .disabled = !(input as {
-                            mutable?: boolean
-                            writable?: boolean
-                        })[key]
-
-                    delete (input as {
-                        mutable?: boolean
-                        writable?: boolean
-                    })[key]
-                }
-        }
-
-        if (Object.keys(inputs).length)
-            (currentConfiguration as
-                unknown as
-                {inputs: Mapping<RecursivePartial<InputConfiguration>>}
-            ).inputs = inputs
-
-        return currentConfiguration
+        return normalizeURLConfiguration(configuration)
     }
     /**
      * Normalizes given evaluations.
@@ -953,86 +725,7 @@ export class AgileForm<
     static normalizeEvaluations(
         evaluations?: GivenEvaluations | null
     ): Array<Evaluation> {
-        const preEvaluations: Array<GivenNamedEvaluations> = []
-        const postEvaluations: Array<GivenNamedEvaluations> = []
-
-        let normalizedEvaluations: Array<Evaluation> = []
-        if (Array.isArray(evaluations)) {
-            for (const evaluation of evaluations)
-                if (Array.isArray(evaluation) && evaluation.length > 1)
-                    normalizedEvaluations.push([
-                        evaluation[0] as string, evaluation[1] as unknown
-                    ])
-                else if (isObject(evaluation))
-                    normalizedEvaluations = normalizedEvaluations.concat(
-                        Object.entries(evaluation)
-                    )
-                else if (evaluations.length > 1) {
-                    normalizedEvaluations = [
-                        evaluations.splice(0, 2) as [string, unknown]
-                    ]
-
-                    break
-                }
-        } else if (
-            isObject(evaluations) && Object.keys(evaluations).length > 0
-        ) {
-            const namedEvaluationsList = Object.values(evaluations) as
-                Array<GivenNamedEvaluations | null>
-
-            if (
-                isObject(namedEvaluationsList[0]) &&
-                typeof namedEvaluationsList[0].order === 'number' &&
-                Object.prototype.hasOwnProperty.call(
-                    namedEvaluationsList[0], 'evaluations'
-                )
-            )
-                for (const namedEvaluations of namedEvaluationsList)
-                    if (namedEvaluations && namedEvaluations.order < 0)
-                        preEvaluations.push(namedEvaluations)
-                    else if (namedEvaluations && namedEvaluations.order > 0)
-                        postEvaluations.push(namedEvaluations)
-                    else
-                        normalizedEvaluations =
-                            AgileForm.normalizeEvaluations(
-                                namedEvaluations?.evaluations
-                            )
-            else
-                normalizedEvaluations = Object.entries(evaluations)
-        }
-
-        normalizedEvaluations = preEvaluations
-            .sort((
-                first: GivenNamedEvaluations, second: GivenNamedEvaluations
-            ): number => first.order - second.order)
-            .map(
-                (namedEvaluations: GivenNamedEvaluations): Array<Evaluation> =>
-                    AgileForm.normalizeEvaluations(
-                        namedEvaluations.evaluations
-                    )
-            )
-            .flat()
-            .concat(normalizedEvaluations)
-            .concat(
-                postEvaluations
-                    .sort(
-                        (
-                            first: GivenNamedEvaluations,
-                            second: GivenNamedEvaluations
-                        ): number =>
-                            first.order - second.order
-                    )
-                    .map((namedEvaluations: GivenNamedEvaluations): Array<
-                        Evaluation
-                    > =>
-                        AgileForm.normalizeEvaluations(
-                            namedEvaluations.evaluations
-                        )
-                    )
-                    .flat()
-            )
-
-        return normalizedEvaluations
+        return normalizeEvaluations(evaluations)
     }
     /**
      * Normalizes given configuration.
@@ -1042,118 +735,28 @@ export class AgileForm<
     static normalizeConfiguration(
         configuration: RecursivePartial<Configuration>
     ): NormalizedConfiguration {
-        const currentConfiguration: RecursivePartial<Configuration> =
-            copy(configuration)
-
-        currentConfiguration.evaluations = AgileForm.normalizeEvaluations(
-            currentConfiguration.evaluations as GivenEvaluations | undefined
-        )
-
-        if (!currentConfiguration.tag)
-            currentConfiguration.tag = {values: []}
-        if (!currentConfiguration.tag.values)
-            currentConfiguration.tag.values = []
-        currentConfiguration.tag.values = ([] as Array<string>).concat(
-            currentConfiguration.tag.values as Array<string> | string
-        )
-
-        // NOTE: We migrate alternate tag option formats.
-        if (Object.prototype.hasOwnProperty.call(
-            currentConfiguration, 'tags'
-        )) {
-            currentConfiguration.tag.values =
-                currentConfiguration.tag.values.concat((
-                    currentConfiguration as unknown as {tags: Array<string>}
-                ).tags)
-
-            delete currentConfiguration.tags
-        }
-
-        return currentConfiguration as NormalizedConfiguration
+        return normalizeConfiguration(configuration)
     }
     /**
      * Merge a given configuration into a resolved configuration object.
      * @param configuration - Configuration to merge.
      */
-    mergeConfiguration(configuration: RecursivePartial<Configuration>) {
-        const normalizedConfiguration: NormalizedConfiguration =
-            this.self.normalizeConfiguration(configuration)
-
-        // Merge evaluations.
-        normalizedConfiguration.evaluations =
-            (this.resolvedConfiguration.evaluations as Array<Evaluation>)
-                .concat(normalizedConfiguration.evaluations)
-
-        extend(
-            true,
-            this.resolvedConfiguration,
-            normalizedConfiguration as RecursivePartial<Configuration>
-        )
+    mergeConfiguration(configuration: RecursivePartial<Configuration>): void {
+        mergeConfiguration(this, configuration)
     }
     /**
      * Resolve and merges configuration sources into a final object.
      */
     resolveConfiguration(): void {
-        this.resolvedConfiguration = this.self.normalizeConfiguration(
-            this.self.defaultConfiguration as RecursivePartial<Configuration>
-        ) as Configuration
-
-        for (const configuration of [
-            this.baseConfiguration,
-            this.configuration,
-            this.dynamicConfiguration,
-            this.additionalConfiguration
-        ])
-            if (configuration)
-                this.mergeConfiguration(configuration)
-        /*
-            NOTE: We have to determine url parameter after resolving
-            configuration to have the final url mask available.
-        */
-        this.urlConfiguration = this.getConfigurationFromURL()
-
-        if (this.urlConfiguration)
-            this.mergeConfiguration(this.urlConfiguration)
-
-        this.resolvedConfiguration.initializeTarget =
-            extend(
-                true,
-                copy(this.resolvedConfiguration.target as TargetConfiguration),
-                this.resolvedConfiguration.initializeTarget
-            )
-
-        if (this.resolvedConfiguration.debug)
-            void log.debug(
-                'Got configuration:', represent(this.resolvedConfiguration)
-            )
+        resolveConfiguration(this)
     }
     /**
      * Determines configuration by existing url parameter.
-     * @returns Nothing.
+     * @returns Determined configuration or "null" if none could be
+     * determined.
      */
     getConfigurationFromURL(): null | RecursivePartial<Configuration> {
-        const parameter: Array<string> | string | undefined =
-            this.queryParameters[this.resolvedConfiguration.name]
-        if (typeof parameter === 'string') {
-            const evaluated: EvaluationResult<PlainObject> = evaluate(parameter)
-
-            if (evaluated.error) {
-                void log.warn(
-                    'Error occurred during processing given url parameter',
-                    `"${this.resolvedConfiguration.name}": ${evaluated.error}`
-                )
-
-                return null
-            }
-
-            if (typeof evaluated.result === 'object')
-                return mask(
-                    this.self.normalizeURLConfiguration(evaluated.result),
-                    this.resolvedConfiguration.urlConfigurationMask
-                ) as RecursivePartial<Configuration>
-        }
-
-        return null
+        return getConfigurationFromURL(this)
     }
     /// endregion
     /// region apply configurations to components
