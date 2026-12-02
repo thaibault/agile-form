@@ -29,9 +29,7 @@ import type {
     TemplateFunction,
     UnknownFunction
 } from 'clientnode'
-import type {
-    WebComponentAPI, StaticWebComponent
-} from 'web-component-wrapper/type'
+import type {WebComponentAPI} from 'web-component-wrapper/type'
 
 import type {
     Action,
@@ -65,16 +63,12 @@ import {
     evaluateSelector,
     evaluateDynamicData,
     extend,
-    fadeIn,
-    fadeOut,
     getURLParameter,
     globalContext,
     isFunction,
     isObject,
-    isPlainObject,
     KEYBOARD_CODES,
     Lock,
-    mask,
     represent,
     timeout,
     UTILITY_SCOPE,
@@ -98,6 +92,24 @@ import {
     SPECIFICATION_TO_PROPERTY_MAPPING
 } from './agileFormParts/configuration'
 import {log} from './agileFormParts/environment'
+import {
+    updateReCaptchaFallbackToken, updateReCaptchaToken
+} from './agileFormParts/reCaptcha'
+import {
+    determineStateURL, isDeterminedStateValueNeeded
+} from './agileFormParts/stateURL'
+import {
+    fadeIn,
+    fadeOut,
+    hide,
+    hideSpinner,
+    show,
+    showSpinner,
+    updateAllGroups,
+    updateGroupContent,
+    updateInputVisibility,
+    updateMessageBox
+} from './agileFormParts/visibility'
 // endregion
 export {log}
 // region components
@@ -448,29 +460,7 @@ export class AgileForm<
     async fadeOut(
         domNode: AnnotatedDomNode, durationInMilliseconds?: number
     ): Promise<void> {
-        const style = domNode.style
-
-        domNode.oldDisplay = style.display || 'initial'
-        if (domNode.oldDisplay === 'none')
-            delete domNode.oldDisplay
-
-        if (!this.resolvedConfiguration.animation) {
-            domNode.style.display = 'none'
-
-            return
-        }
-
-        const oldPosition: string = domNode.style.position
-        /*
-            Make this element absolute at current position to potentially
-            fade other elements in at overlapping position.
-        */
-        domNode.style.position = 'absolute'
-
-        await fadeOut(domNode, durationInMilliseconds)
-
-        domNode.style.display = 'none'
-        domNode.style.position = oldPosition
+        await fadeOut(this, domNode, durationInMilliseconds)
     }
     /**
      * Fades out given dom node.
@@ -480,57 +470,33 @@ export class AgileForm<
     async fadeIn(
         domNode: AnnotatedDomNode, durationInMilliseconds?: number
     ): Promise<void> {
-        domNode.style.display = domNode.oldDisplay || 'block'
-
-        if (!this.resolvedConfiguration.animation) {
-            domNode.style.opacity = '1'
-            return
-        }
-
-        /*
-            NOTE: It is necessary to flush display changes to DOM before
-            starting the transition. Otherwise, we would visually skip the
-            transition.
-        */
-        await timeout()
-
-        await fadeIn(domNode, durationInMilliseconds)
+        await fadeIn(this, domNode, durationInMilliseconds)
     }
     /**
      * Adds given dom nodes visual representation.
      * @param domNode - Node to show.
      */
     async show(domNode: AnnotatedDomNode): Promise<void> {
-        await this.fadeIn(domNode)
-
-        domNode.removeAttribute('aria-hidden')
+        await show(this, domNode)
     }
     /**
      * Removes given dom nodes visual representation.
      * @param domNode - Node to hide.
      */
     async hide(domNode: AnnotatedDomNode): Promise<void> {
-        await this.fadeOut(domNode)
-
-        domNode.setAttribute('aria-hidden', 'true')
+        await hide(this, domNode)
     }
     /**
      * Shows the spinner.
      */
     showSpinner() {
-        if (this.spinner.length) {
-            for (const domNode of this.spinner)
-                void this.show(domNode)
-
-            void this.scrollAndFocus(this.spinner[0])
-        }
+        showSpinner(this)
     }
     /**
      * Hides the spinner.
      */
     hideSpinner() {
-        for (const domNode of this.spinner)
-            void this.hide(domNode)
+        hideSpinner(this)
     }
     /**
      * Updates given field (by name) visibility state.
@@ -539,170 +505,27 @@ export class AgileForm<
      * visibility change happened.
      */
     async updateInputVisibility(name: string): Promise<boolean> {
-        const inputConfiguration: InputConfiguration =
-            this.inputConfigurations[name]
-
-        const oldState: boolean | undefined = inputConfiguration.shown
-
-        inputConfiguration.shown =
-            !inputConfiguration.showIf ||
-            Boolean(inputConfiguration.showIf() as unknown)
-        for (const domNode of this.inputConfigurations[name].domNodes)
-            domNode.shown = inputConfiguration.shown
-
-        if (inputConfiguration.shown !== oldState) {
-            if (this.resolvedConfiguration.debug)
-                if (Boolean(oldState) === oldState)
-                    void log.debug(
-                        `Update input "${name}" visibility state from`,
-                        `"${oldState ? 'show' : 'hide'}" to`,
-                        `"${inputConfiguration.shown ? 'show' : 'hide'}".`
-                    )
-                else
-                    void log.debug(
-                        `Initialize input "${name}" visibility state to`,
-                        `"${inputConfiguration.shown ? 'show' : 'hide'}".`
-                    )
-
-            if (inputConfiguration.shown || this.resolvedConfiguration.showAll)
-                for (const domNode of this.inputConfigurations[name].domNodes)
-                    void this.show(domNode)
-            else {
-                if (inputConfiguration.valuePersistence === 'resetOnHide')
-                    await this.resetInput(name)
-
-                for (const domNode of this.inputConfigurations[name].domNodes)
-                    void this.hide(domNode)
-            }
-
-            return true
-        }
-
-        /*
-        void log.debug(
-            `Input "${name}" stays in visibility state`,
-            `"${oldState ? 'show' : 'hide'}".`
-        )
-        */
-        return false
+        return updateInputVisibility(this, name)
     }
     /**
      * Updates all group visibility states.
      */
     updateAllGroups(): void {
-        for (const [domNode, specification] of this.groups) {
-            const name: string =
-                domNode.getAttribute('name') ??
-                domNode.getAttribute('data-name') ??
-                'unknown'
-            const oldState: boolean | null = domNode.shown
-
-            const shownSubNodes: Array<AnnotatedDomNode> = (
-                specification.children.filter((
-                    node: AnnotatedDomNode
-                ): boolean => node.shown)
-            )
-
-            specification.showReason = null
-            if (specification.showIf) {
-                if (specification.showIf(
-                    shownSubNodes, specification.children
-                ))
-                    specification.showReason = specification.showIfExpression
-            } else if (
-                shownSubNodes.length || specification.children.length === 0
-            )
-                specification.showReason = shownSubNodes
-
-            domNode.shown = Boolean(specification.showReason)
-
-            if (domNode.shown === oldState) {
-                /*
-                void log.debug(
-                    `Group "${name}" stays in visibility state`,
-                    `"${oldState ? 'show' : 'hide'}".`
-                )
-                */
-                if (domNode.shown)
-                    this.updateGroupContent(domNode)
-
-                continue
-            }
-
-            if (this.resolvedConfiguration.debug)
-                if (Boolean(oldState as unknown) === oldState)
-                    void log.debug(
-                        `Update group "${name}" visibility state from`,
-                        `"${oldState ? 'show' : 'hide'}" to`,
-                        `"${domNode.shown ? 'show' : 'hide'}".`
-                    )
-                else
-                    void log.debug(
-                        `Initialize group "${name}" visibility state to`,
-                        `"${domNode.shown ? 'show' : 'hide'}".`
-                    )
-
-            if (domNode.shown || this.resolvedConfiguration.showAll) {
-                domNode.style.opacity = '0'
-                domNode.style.display = 'block'
-
-                if (domNode.shown)
-                    this.updateGroupContent(domNode)
-
-                void this.fadeIn(domNode)
-            } else
-                void this.fadeOut(domNode)
-        }
+        updateAllGroups(this)
     }
     /**
      * Evaluate dynamic text content.
      * @param domNode - Dom node to render its content.
      */
     updateGroupContent(domNode: AnnotatedDomNode): void {
-        const scope: Mapping<unknown> = this.determineTemplateEvaluationScope()
-
-        this.evaluateDomNodeTemplate(
-            domNode,
-            scope,
-            {
-                applyBindings: true,
-                filter: (domNode: Node): boolean => {
-                    if ((domNode as Partial<Element>).matches)
-                        /*
-                            NOTE: Avoid updating nested grouped nodes which are
-                            managed by their group component.
-                        */
-                        return !(
-                            (domNode as Element).matches(
-                                this.resolvedConfiguration.selector.groups
-                            ) ||
-                            (domNode as Element).matches(
-                                this.resolvedConfiguration.selector.inputs
-                            )
-                        )
-
-                    return true
-                },
-                ignoreComponents: false
-            }
-        )
+        updateGroupContent(this, domNode)
     }
     /**
      * Updates current error message box state.
      * @param message - New message string to show.
      */
     updateMessageBox(message?: null | string): void {
-        if (typeof message === 'string')
-            this.message = message
-        else if (message === null)
-            this.message = ''
-
-        for (const domNode of this.statusMessageBoxes)
-            if (this.message) {
-                domNode.style.display = 'block'
-                domNode.textContent = this.message
-            } else
-                domNode.style.display = 'none'
+        updateMessageBox(this, message)
     }
     // endregion
     // region helper
@@ -3212,204 +3035,14 @@ export class AgileForm<
      * @returns A boolean indicating the neediness.
      */
     isDeterminedStateValueNeeded(name: string): boolean {
-        const domNode: AnnotatedInputDomNode | undefined =
-            this.inputConfigurations[name].domNode
-
-        return !(
-            // NOTE: Value is not dependent on any interactive item.
-            !domNode ||
-            // NOTE: Initial value is same as current value.
-            domNode.initialValue &&
-            domNode.initialValue === this.inputConfigurations[name].value ||
-            // NOTE: Default value is same as current value.
-            domNode.initialValue === undefined &&
-            this.inputConfigurations[name].value === domNode.default ||
-            /*
-                NOTE: If only a boolean value, we do not have to save an
-                explicit or implicit default.
-            */
-            (
-                domNode.default === false &&
-                this.inputConfigurations[name].value === false ||
-                [null, undefined].includes(domNode.default as null) &&
-                [null, undefined].includes(
-                    this.inputConfigurations[name].value as null
-                )
-            ) &&
-            domNode.type === 'boolean' &&
-            /*
-                NOTE: If only one possible state exists, we do not have to save
-                that state.
-            */
-            !(
-                domNode.selection &&
-                (
-                    Array.isArray(domNode.selection) &&
-                    domNode.selection.length > 1 ||
-                    !Array.isArray(domNode.selection) &&
-                    Object.keys(domNode.selection).length > 1
-                )
-            )
-        )
+        return isDeterminedStateValueNeeded(this, name)
     }
     /**
      * Determines current state url.
      * @returns URL.
      */
-    determineStateURL = (): StateURL => {
-        const parameter: NormalizedConfiguration =
-            this.self.normalizeConfiguration(this.urlConfiguration || {})
-
-        if (!isPlainObject(parameter.inputs))
-            parameter.inputs = {}
-
-        for (const [name, configuration] of Object.entries(
-            this.inputConfigurations
-        ))
-            if (
-                !name.includes('.') &&
-                configuration.domNode &&
-                (
-                    configuration.domNode.dirty ||
-                    /*
-                        NOTE: This input seems to have limited input state
-                        support, so we have to consider this.
-                    */
-                    configuration.domNode.dirty !== false &&
-                    (
-                        configuration.domNode.constructor as
-                            unknown as
-                            StaticWebComponent
-                    ).webComponentAdapterWrapped !== 'react'
-                )
-            ) {
-                /*
-                    NOTE: Initial values derived from existing state url
-                    shouldn't be a problem because of the prior condition.
-                */
-                let serializedValue: unknown = null
-                let useValue = false
-
-                if (this.isDeterminedStateValueNeeded(name)) {
-                    serializedValue = configuration.serializer ?
-                        configuration.serializer(
-                            configuration.value
-                        ) :
-                        configuration.value
-                    useValue =
-                        JSON.stringify(serializedValue).length <
-                        this.resolvedConfiguration
-                            .urlConfigurationCharacterLimit
-                }
-
-                if (parameter.inputs[name]) {
-                    const input = parameter.inputs[name]
-                    if (!input.properties)
-                        input.properties = {}
-
-                    if (
-                        this.inputConfigurations[name].value !==
-                            input.properties.value
-                    )
-                        if (useValue)
-                            input.properties.value = serializedValue
-                        else {
-                            delete input.properties.value
-
-                            if (Object.keys(input.properties).length === 0)
-                                delete input.properties
-
-                            if (Object.keys(input).length === 0)
-                                delete parameter.inputs[name]
-                        }
-                } else if (useValue && this.isDeterminedStateValueNeeded(name))
-                    parameter.inputs[name] = {
-                        properties: {value: serializedValue}
-                    }
-            }
-
-        if (parameter.evaluations.length === 0)
-            delete (parameter as Partial<NormalizedConfiguration>).evaluations
-
-        if (parameter.tag.values.length === 0)
-            delete (parameter.tag as Partial<NormalizedConfiguration['tag']>)
-                .values
-        if (Object.keys(parameter.tag).length === 0)
-            delete (parameter as Partial<NormalizedConfiguration>).tag
-
-        // Use only allowed configuration fields.
-        const maskedParameter: RecursivePartial<NormalizedConfiguration> =
-            mask(parameter, this.resolvedConfiguration.urlConfigurationMask)
-
-        if (
-            maskedParameter.inputs &&
-            Object.keys(maskedParameter.inputs).length === 0
-        )
-            delete maskedParameter.inputs
-
-        const result: StateURL = {
-            encoded: document.URL, plain: decodeURI(document.URL)
-        }
-        if (Object.keys(maskedParameter).length) {
-            for (const [key, value] of Object.entries(result))
-                result[key as keyof StateURL] = (value as string)
-                    .replace(
-                        new RegExp(
-                            `\\?${this.resolvedConfiguration.name}=[^&]*&`, 'g'
-                        ),
-                        '?'
-                    )
-                    .replace(
-                        new RegExp(
-                            `([&?]${this.resolvedConfiguration.name}=[^&]*$)` +
-                            `|(&${this.resolvedConfiguration.name}=[^&]*)`,
-                            'g'
-                        ),
-                        ''
-                    )
-
-            // Ensure normalized urls via recursive property sorting.
-            const allKeys: Array<string> = []
-            const seenKeys: Mapping<null> = {}
-            // First, just determine all available keys.
-            JSON.stringify(
-                maskedParameter,
-                (key: string, value: unknown): unknown => {
-                    if (!Object.prototype.hasOwnProperty.call(seenKeys, key)) {
-                        allKeys.push(key)
-                        seenKeys[key] = null
-                    }
-
-                    return value
-                }
-            )
-            allKeys.sort()
-            // Now do the real serializing job.
-            const value: string = JSON.stringify(maskedParameter, allKeys, '')
-
-            const encodedQueryParameter =
-                `${this.resolvedConfiguration.name}=` +
-                encodeURIComponent(value)
-            const queryParameter =
-                `${this.resolvedConfiguration.name}=${value}`
-
-            if (result.plain.includes('?')) {
-                if (!(
-                    result.plain.endsWith('?') || result.plain.endsWith('&')
-                )) {
-                    result.encoded += '&'
-                    result.plain += '&'
-                }
-            } else {
-                result.encoded += '?'
-                result.plain += '?'
-            }
-            result.encoded += encodedQueryParameter
-            result.plain += queryParameter
-        }
-
-        return result
-    }
+    determineStateURL = (): StateURL =>
+        determineStateURL(this)
     /**
      * Tracks given data if the tracking environment exists.
      * @param name - Event name to trigger.
@@ -3434,79 +3067,7 @@ export class AgileForm<
      * @returns A boolean indicating if a fallback node was found to render.
      */
     updateReCaptchaFallbackToken(): boolean {
-        // NOTE: IE 11 sometimes does not load reCAPTCHA properly.
-        if (
-            window.grecaptcha as unknown &&
-            !(window.grecaptcha.render as unknown) &&
-            window.location as unknown
-        ) {
-            location.reload()
-
-            return false
-        }
-
-        if (
-            window.grecaptcha as unknown &&
-            this.reCaptchaFallbackInput &&
-            (
-                this.resolvedConfiguration.showAll ||
-                this.resolvedConfiguration.reCaptcha.key.v2 &&
-                (this.resolvedConfiguration.target as TargetConfiguration).url
-            )
-        ) {
-            this.reCaptchaPromise =
-                new Promise((resolve: (result: null | string) => void) => {
-                    this.reCaptchaPromiseResolver = resolve
-                })
-
-            this.reCaptchaFallbackInput.removeAttribute('valid')
-            this.reCaptchaFallbackInput.setAttribute('invalid', '')
-
-            if (this.reCaptchaFallbackRendered)
-                window.grecaptcha.reset()
-            else {
-                this.reCaptchaFallbackInput.removeAttribute('dirty')
-                this.reCaptchaFallbackInput.setAttribute('pristine', '')
-
-                this.reCaptchaFallbackRendered = true
-                /*
-                    NOTE: We do not have to wait for the re-captcha ready event
-                    since re-captcha 3 is always triggered first, so we can
-                    assume it is already there.
-                */
-                window.grecaptcha.render(
-                    this.reCaptchaFallbackInput,
-                    {
-                        callback: (token: string): void => {
-                            this.reCaptchaToken = token
-                            this.reCaptchaPromiseResolver(this.reCaptchaToken)
-
-                            if (!this.reCaptchaFallbackInput)
-                                return
-
-                            this.reCaptchaFallbackInput
-                                .removeAttribute('invalid')
-                            this.reCaptchaFallbackInput
-                                .setAttribute('valid', '')
-
-                            this.reCaptchaFallbackInput
-                                .removeAttribute('pristine')
-                            this.reCaptchaFallbackInput
-                                .setAttribute('dirty', '')
-                        },
-                        sitekey: this.resolvedConfiguration.reCaptcha.key.v2
-                    }
-                )
-
-                void this.show(this.reCaptchaFallbackInput)
-            }
-
-            return true
-        }
-
-        this.reCaptchaPromise = Promise.resolve(null)
-
-        return false
+        return updateReCaptchaFallbackToken(this)
     }
     /**
      * Updates internal saved re-captcha token.
@@ -3514,54 +3075,7 @@ export class AgileForm<
      * was unsuccessful.
      */
     updateReCaptchaToken(): Promise<null | string> {
-        if (this.reCaptchaFallbackRendered) {
-            this.updateReCaptchaFallbackToken()
-
-            return Promise.resolve(null)
-        }
-
-        if (this.reCaptchaToken) {
-            // NOTE: If called second time reset initializing promise.
-            this.reCaptchaToken = null
-            this.reCaptchaPromise =
-                new Promise((resolve: (result: null | string) => void) => {
-                    this.reCaptchaPromiseResolver = resolve
-                })
-        }
-
-        if (
-            window.grecaptcha as unknown &&
-            this.resolvedConfiguration.reCaptcha.key.v3 &&
-            (this.resolvedConfiguration.target as TargetConfiguration).url
-        )
-            try {
-                window.grecaptcha.ready((): void => {
-                    window.grecaptcha.execute(
-                        this.resolvedConfiguration.reCaptcha.key.v3,
-                        this.resolvedConfiguration.reCaptcha.action
-                    ).then(
-                        (token: string) => {
-                            this.reCaptchaToken = token
-                            this.reCaptchaPromiseResolver(this.reCaptchaToken)
-                        },
-                        () => {
-                            this.reCaptchaToken = null
-                            this.reCaptchaPromiseResolver(this.reCaptchaToken)
-                        }
-                    )
-                })
-            } catch (error) {
-                void log.warn(
-                    `Could not retrieve a re-captcha token:`,
-                    `"${represent(error)}".`
-                )
-            }
-        else {
-            this.reCaptchaToken = null
-            this.reCaptchaPromiseResolver(this.reCaptchaToken)
-        }
-
-        return this.reCaptchaPromise
+        return updateReCaptchaToken(this)
     }
     /// endregion
     // endregion
