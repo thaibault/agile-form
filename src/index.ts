@@ -38,7 +38,6 @@ import type {
     FormResponse,
     GivenEvaluations,
     GroupSpecification,
-    IndicatorFunction,
     InputAnnotation,
     InputConfiguration,
     InputUpdateCascade,
@@ -51,15 +50,12 @@ import type {
 
 import {
     camelCaseToDelimited,
-    compile,
-    convertToValidVariableName,
     copy,
     debounce,
     evaluate,
     evaluateAsyncDynamicData,
     evaluateSelector,
     evaluateDynamicData,
-    extend,
     getURLParameter,
     globalContext,
     isFunction,
@@ -98,6 +94,14 @@ import {
     preCompileTargetActions
 } from './agileFormParts/compile'
 import {log} from './agileFormParts/environment'
+import {
+    configureContentProjectedElements,
+    connectSpecificationWithDomNodes,
+    createDependencyMapping,
+    determineInputNames,
+    registerActionListener,
+    setGroupSpecificConfigurations
+} from './agileFormParts/specification'
 import {
     updateReCaptchaFallbackToken, updateReCaptchaToken
 } from './agileFormParts/reCaptcha'
@@ -593,44 +597,7 @@ export class AgileForm<
      * Determines action triggering dom nodes to add event listener to.
      */
     registerActionListener(): void {
-        for (const [name, action] of Object.entries(
-            this.resolvedConfiguration.actions
-        )) {
-            action.determinedDomNodes =
-                action.domNodes ? [...action.domNodes] : []
-            if (action.globalSelectors)
-                for (const selector of action.globalSelectors)
-                    action.determinedDomNodes =
-                        action.determinedDomNodes.concat(Array.from(
-                            document.documentElement.querySelectorAll(selector)
-                        ))
-            if (action.localSelectors)
-                for (const selector of action.localSelectors)
-                    action.determinedDomNodes =
-                        action.determinedDomNodes.concat(Array.from(
-                            this.hostDomNode.querySelectorAll(selector)
-                        ))
-            else
-                action.determinedDomNodes =
-                    action.determinedDomNodes.concat(Array.from(
-                        this.hostDomNode.querySelectorAll(`[action="${name}"]`)
-                    ))
-
-            action.handler = (event: Event) => {
-                void (async (): Promise<void> => {
-                    if (action.run) {
-                        await this.startBackgroundProcess(event)
-                        await action.run(event, action)
-                        await this.stopBackgroundProcess(event)
-                    }
-                })()
-            }
-
-            for (const domNode of action.determinedDomNodes)
-                this.addSecureEventListener(
-                    domNode, action.event || 'click', action.handler
-                )
-        }
+        registerActionListener(this)
     }
     /**
      * Forwards all input specifications to their corresponding input node.
@@ -638,37 +605,7 @@ export class AgileForm<
      * them.
      */
     async configureContentProjectedElements(): Promise<void> {
-        const lockName = 'configureContentProjectedElements'
-        await this.lock.acquire(lockName)
-
-        const missingInputs: Mapping<InputConfiguration> =
-            await this.connectSpecificationWithDomNodes()
-
-        this.registerActionListener()
-
-        // Configure input components to hide validation states first.
-        for (const {domNodes} of Object.values(this.inputConfigurations))
-            for (const domNode of domNodes)
-                domNode.showInitialValidationState = false
-
-        await this.digest()
-
-        this.preCompileConfigurationExpressions()
-        this.setGroupSpecificConfigurations()
-
-        if (Object.keys(missingInputs).length)
-            /*
-                NOTE: Message node may not be registered yet so do not render
-                message directly.
-            */
-            this.message = (
-                'Missing input for expected model name "' +
-                `${Object.keys(missingInputs).join('", "')}".`
-            )
-        this.createDependencyMapping()
-        this.applyInputBindings()
-
-        await this.lock.release(lockName)
+        await configureContentProjectedElements(this)
     }
     /**
      * Determine all environment variables to run expressions again. We have to
@@ -676,9 +613,7 @@ export class AgileForm<
      * mode.
      */
     determineInputNames() {
-        this.inputNames = Object.keys(this.inputConfigurations)
-            .filter((name: string): boolean => !name.includes('.'))
-            .map((name: string): string => convertToValidVariableName(name))
+        determineInputNames(this)
     }
     /**
      * Finds all fields and connects them with their corresponding model
@@ -688,363 +623,7 @@ export class AgileForm<
     async connectSpecificationWithDomNodes(): Promise<Mapping<
         InputConfiguration
     >> {
-        const inputCandidates: Array<AnnotatedInputDomNode> =
-            Array.from(this.hostDomNode.querySelectorAll(
-                this.resolvedConfiguration.selector.inputs
-            ))
-
-        const inputs: Array<AnnotatedInputDomNode> = inputCandidates.filter((
-            domNode: AnnotatedDomNode
-        ): boolean =>
-            !inputCandidates.some((
-                otherDomNode: AnnotatedInputDomNode
-            ): boolean =>
-                domNode !== otherDomNode && otherDomNode.contains(domNode)
-            )
-        )
-
-        // If no input is specified, simply consider all provided inputs.
-        const dummyMode: boolean =
-            Object.keys(this.resolvedConfiguration.inputs).length === 0
-        // Show all inputs in dummy mode.
-        if (dummyMode)
-            for (const domNode of inputs)
-                void this.show(domNode)
-
-        this.inputConfigurations = {}
-        for (const [name, configuration] of Object.entries(
-            this.resolvedConfiguration.inputs
-        ))
-            this.inputConfigurations[name] = {
-                domNodes: [],
-                name,
-                properties: {},
-                ...configuration as
-                    Omit<InputConfiguration, 'domNodes' | 'name' | 'properties'>
-            }
-
-        const missingInputs: Mapping<InputConfiguration> =
-            {...this.inputConfigurations}
-
-        this.determineInputNames()
-        this.initialData = {}
-
-        let index = 0
-        /*
-            Match all found inputs against existing specified fields or load
-            not specified input into the specification (model configuration).
-        */
-        for (const domNode of inputs) {
-            const name: null | string =
-                domNode.getAttribute('name') ??
-                domNode.getAttribute('data-name')
-
-            if (name) {
-                if (Object.prototype.hasOwnProperty.call(
-                    this.inputConfigurations, name
-                )) {
-                    /*
-                        Exclusive property for retrieving dom node when a
-                        single value is needed. Can be used here (for e.g., via
-                        "Object.defineProperty") to control how to aggregate
-                        when multiple dom nodes are available.
-                    */
-                    this.inputConfigurations[name].domNode = domNode
-                    this.inputConfigurations[name].domNodes.push(domNode)
-
-                    delete missingInputs[name]
-
-                    if (
-                        this.resolvedConfiguration.debug &&
-                        this.inputConfigurations[name].showIfExpression
-                    )
-                        domNode.setAttribute(
-                            'title',
-                            this.inputConfigurations[name].showIfExpression
-                        )
-                } else if (name.includes('.'))
-                    // Found input is a computable field.
-                    this.inputConfigurations[name] = {
-                        /*
-                            NOTE: Will depend on all other available model
-                            names.
-                        */
-                        dependsOn: null,
-                        domNode,
-                        domNodes: [domNode],
-                        dynamicExtendExpressions: {value: name},
-                        name,
-                        properties: {},
-                        showIfExpression: name
-                    }
-                else if (dummyMode)
-                    // Nothing is specified: Prototyping mode.
-                    this.inputConfigurations[name] = {
-                        /*
-                            NOTE: Will depend on all other available model
-                            names.
-                        */
-                        dependsOn: null,
-                        domNode,
-                        domNodes: [domNode],
-                        name,
-                        properties: {}
-                    }
-                else {
-                    /*
-                        Specification exists but corresponding input couldn't
-                        be found.
-                    */
-                    this.message =
-                        `Given input "${name}" not found in current ` +
-                        'configuration. Expected names are: "' +
-                        `${this.inputNames.join('", "')}".`
-
-                    continue
-                }
-
-                const configuration: InputConfiguration =
-                    this.inputConfigurations[name]
-
-                if (
-                    domNode.nodeName.includes('-') &&
-                    Object.prototype.hasOwnProperty.call(
-                        configuration.properties, 'value'
-                    )
-                ) {
-                    /*
-                        Interpret configured values as initial values only to
-                        be able to respect dom specific configurations also.
-                        We will derive the initial value for each input after
-                        again when each input has been configured.
-                    */
-                    configuration.properties.initialValue =
-                        configuration.properties.value
-
-                    delete configuration.properties.value
-                }
-
-                // Merge dom node and form model configurations.
-                if (domNode.externalProperties)
-                    if (
-                        domNode.externalProperties
-                            .model?.dynamicExtendExpressions ||
-                        domNode.externalProperties.dynamicExtendExpressions
-                    ) {
-                        if (!configuration.dynamicExtendExpressions)
-                            configuration.dynamicExtendExpressions = {}
-
-                        extend(
-                            true,
-                            configuration.dynamicExtendExpressions,
-                            domNode.externalProperties
-                                .model?.dynamicExtendExpressions ||
-                                {},
-                            domNode.externalProperties
-                                .dynamicExtendExpressions ||
-                                {}
-                        )
-                    }
-
-                if (configuration.properties.model) {
-                    // Do not control "state" from the outside.
-                    delete configuration.properties.model.state
-
-                    if (domNode.externalProperties?.model)
-                        // Merge dom node and form model configurations.
-                        extend(
-                            true,
-                            configuration.properties.model,
-                            domNode.externalProperties.model
-                        )
-                }
-
-                /*
-                    Sort known properties by known interdependencies and
-                    unknown to ensure deterministic behavior.
-                */
-                type Key = keyof Partial<InputAnnotation>
-                const sortedPropertyNames: Array<Key> =
-                    (Object.keys(configuration.properties) as Array<Key>)
-                        .sort((firstName: Key, secondName: Key): number => {
-                            if (firstName === secondName)
-                                return 0
-
-                            const firstIndex: number =
-                                this.self.knownPropertyOrdering.indexOf(
-                                    firstName
-                                )
-                            const secondIndex: number =
-                                this.self.knownPropertyOrdering.indexOf(
-                                    secondName
-                                )
-
-                            if (firstIndex === -1 && secondIndex === -1)
-                                return firstName < secondName ? -1 : 1
-
-                            return firstIndex === secondIndex ?
-                                0 :
-                                firstIndex === -1 ?
-                                    1 :
-                                    firstIndex < secondIndex ?
-                                        -1 :
-                                        1
-                        })
-
-                // Apply all specified properties to its corresponding node.
-                for (const key of sortedPropertyNames)
-                    if (
-                        key === 'model' ||
-                        !domNode.externalProperties ||
-                        !Object.prototype.hasOwnProperty.call(
-                            domNode.externalProperties, key
-                        )
-                    ) {
-                        /*
-                            NOTE: Explicit input-specific model configuration
-                            has higher priority than form specifications.
-                        */
-                        void log.debug(
-                            `Apply form configuration for input "${name}"`,
-                            `with property "${key}" and value`,
-                            `"${represent(configuration.properties[key])}".`
-                        )
-
-                        domNode[key] =
-                            configuration.properties[key] as undefined
-                    } else
-                        void log.debug(
-                            `Form configuration for input "${name}" with`,
-                            `property "${key}" and value "` +
-                            represent(configuration.properties[key]) +
-                            '" has been shadowed by dom nodes configuration',
-                            'value',
-                            `"${represent(domNode.externalProperties[key])}".`
-                        )
-
-                try {
-                    /*
-                        NOTE: We synchronize input configuration value with dom
-                        node value property.
-                    */
-                    Object.defineProperty(
-                        configuration,
-                        'value',
-                        {
-                            get: (): unknown =>
-                                Object.prototype.hasOwnProperty.call(
-                                    configuration.domNode, 'data-value'
-                                ) ?
-                                    (
-                                        configuration.domNode as
-                                            unknown as
-                                            Mapping<unknown>
-                                    )['data-value'] :
-                                    configuration.domNode?.value,
-                            set: (value: unknown): void => {
-                                const tagName: string =
-                                    domNode.nodeName.toLowerCase()
-
-                                if (Object.prototype.hasOwnProperty.call(
-                                    this.self.inputValueMapping, tagName
-                                ))
-                                    value = this.self.inputValueMapping[
-                                        tagName
-                                    ](value)
-
-                                configuration.properties.value = value
-
-                                for (const domNode of configuration.domNodes)
-                                    if (Object.prototype.hasOwnProperty.call(
-                                        configuration.domNode, 'data-value'
-                                    ))
-                                        (domNode as
-                                            unknown as
-                                            Mapping<unknown>
-                                        )['data-value'] = value
-                                    else
-                                        domNode.value = value
-                            }
-                        }
-                    )
-                } catch {
-                    // Property seems to already been set.
-                }
-
-                // Ensure each input has been fully initialized itself.
-                await this.digest()
-
-                /*
-                    NOTE: We have to determine the initial value again since
-                    the component usually has initialized itself now. So we
-                    have to respect changed default or initial value
-                    configuration again.
-                */
-                if (
-                    // Value isn't initialized or untouched.
-                    (
-                        [null, undefined].includes(domNode.value as null) ||
-                        domNode.pristine
-                    ) &&
-                    // There is no initial value configured yet.
-                    (
-                        [null, undefined].includes(
-                            domNode.initialValue as null
-                        ) ||
-                        [null, undefined].includes(
-                            configuration.properties.default as null
-                        ) ||
-                        (
-                            !configuration.properties.model ||
-                            [null, undefined].includes(
-                                configuration.properties.model.default as null
-                            ) &&
-                            [null, undefined].includes(
-                                configuration.properties.model.value as null
-                            )
-                        )
-                    )
-                ) {
-                    configuration.value =
-                        configuration.properties.model?.value ??
-                        configuration.properties.initialValue ??
-                        domNode.initialValue ??
-                        configuration.properties.default ??
-                        configuration.properties.model?.default
-
-                    await this.digest()
-
-                    void log.debug(
-                        `Derive final initial value for input "${name}" to`,
-                        `"${configuration.value as string}".`
-                    )
-                }
-
-                this.initialData[name] = domNode.value
-            } else
-                this.message =
-                    `Missing attribute "name" for ${String(index)}. ` +
-                    'given input.'
-
-            index += 1
-        }
-
-        this.determineInputNames()
-
-        /*
-            Set all environment variables as dependencies of no explicit
-            dependencies are listed.
-        */
-        for (const configuration of Object.values(this.inputConfigurations))
-            if (
-                Object.prototype.hasOwnProperty.call(
-                    configuration, 'dependsOn'
-                ) &&
-                configuration.dependsOn === null
-            )
-                configuration.dependsOn = this.inputNames
-
-        return missingInputs
+        return connectSpecificationWithDomNodes(this)
     }
     /**
      * Whenever a component is re-configured, a digest is needed to ensure that
@@ -1063,181 +642,14 @@ export class AgileForm<
      * supplied.
      */
     setGroupSpecificConfigurations(): void {
-        this.groups = []
-
-        const groups: Array<AnnotatedDomNode> = Array.from(
-            this.hostDomNode.querySelectorAll(
-                this.resolvedConfiguration.selector.groups
-            )
-        )
-
-        const originalScopeNames: Array<string> =
-            this.self.baseScopeNames.concat(
-                'shownSubNodes',
-                'subNodes',
-                'visibility',
-                this.evaluations.map(
-                    (evaluation: Evaluation): string => evaluation[0]
-                ),
-                this.inputNames
-            )
-
-        // Determine all first-level nested groups or input nodes.
-        for (const domNode of groups) {
-            const candidates: Array<AnnotatedDomNode> = groups.filter((
-                otherDomNode: AnnotatedDomNode
-            ): boolean =>
-                domNode !== otherDomNode && domNode.contains(otherDomNode)
-            )
-
-            const specification: GroupSpecification = {
-                children: candidates.filter((
-                    domNode: AnnotatedDomNode
-                ): boolean =>
-                    !candidates.some(
-                        (otherDomNode: AnnotatedDomNode): boolean =>
-                            otherDomNode !== domNode &&
-                            otherDomNode.contains(domNode)
-                    )
-                ),
-                showReason: null
-            }
-
-            specification.children = specification.children.concat(
-                Object.values(this.inputConfigurations)
-                    .map(({domNodes}): Array<AnnotatedInputDomNode> => domNodes)
-                    .flat()
-                    .filter((inputDomNode: AnnotatedInputDomNode): boolean =>
-                        domNode.contains(inputDomNode) &&
-                        !specification.children.some(
-                            (domNode: AnnotatedDomNode): boolean =>
-                                domNode.contains(inputDomNode)
-                        )
-                    )
-            )
-
-            if (
-                domNode.getAttribute('show-if') ||
-                domNode.getAttribute('data-show-if')
-            ) {
-                const code: string = ((
-                    domNode.getAttribute('show-if') ||
-                    domNode.getAttribute('data-show-if')
-                ) as string)
-                    .replace(/(#039;)|(&amp;)/g, '&')
-                    .replace(/<br\/>/g, '')
-
-                let name = 'UNKNOWN'
-                if (typeof domNode.getAttribute('data-name') === 'string')
-                    name = domNode.getAttribute('data-name') as string
-                if (typeof domNode.getAttribute('name') === 'string')
-                    name = domNode.getAttribute('name') as string
-
-                specification.showIfExpression = code
-
-                const {error, scopeNames, templateFunction} =
-                    compile(code, {scope: originalScopeNames})
-
-                if (error)
-                    void log.error(
-                        'Failed to compile "show-if" group expression',
-                        `attribute "${name}": ${error}`
-                    )
-                else
-                    specification.showIf = ((
-                        shownSubNodes: Array<AnnotatedDomNode>,
-                        subNodes: Array<AnnotatedDomNode>
-                    ): boolean => {
-                        try {
-                            return Boolean(templateFunction(
-                                this.actionResults,
-
-                                this.determineStateURL,
-                                this.determinedTargetURL,
-
-                                this.getData,
-
-                                this.initialResponse,
-                                this.latestResponse,
-                                this.response,
-
-                                this.onceSubmitted,
-                                this.pending,
-                                this.invalid,
-                                this.valid,
-                                this.invalidConstraint,
-
-                                this.queryParameters,
-
-                                this.message,
-
-                                this.scope,
-
-                                ...UTILITY_SCOPE_VALUES,
-
-                                shownSubNodes,
-                                subNodes,
-                                subNodes.length === 0 ||
-                                shownSubNodes.length > 0,
-                                ...this._evaluationResults,
-                                ...this.inputNames.map((
-                                    name: string
-                                ): InputConfiguration =>
-                                    this.inputConfigurations[name]
-                                )
-                            ))
-                        } catch (error) {
-                            void log.error(
-                                `Failed to evaluate group "${name}" code`,
-                                `"${code}" with bound names`,
-                                `"${scopeNames.join('", "')}":`,
-                                `"${represent(error)}".`
-                            )
-                        }
-
-                        return false
-                    }) as IndicatorFunction
-            }
-
-            this.groups.push([domNode, specification])
-        }
-
-        /*
-            NOTE: We have to reverse order to update visibility states on
-            bottom-up order since parents visibility states depends on nested
-            ones.
-        */
-        this.groups.reverse()
+        setGroupSpecificConfigurations(this)
     }
     /**
      * Generates a mapping from each field name to their corresponding
      * dependent field names.
      */
     createDependencyMapping(): void {
-        this.dependencyMapping = {}
-
-        for (const [name, configuration] of Object.entries(
-            this.inputConfigurations
-        )) {
-            if (!Object.prototype.hasOwnProperty.call(
-                this.dependencyMapping, name
-            ))
-                this.dependencyMapping[name] = []
-
-            if (configuration.dependsOn)
-                for (const dependentName of ([] as Array<string>).concat(
-                    configuration.dependsOn
-                ))
-                    if (Object.prototype.hasOwnProperty.call(
-                        this.dependencyMapping, dependentName
-                    )) {
-                        if (!this.dependencyMapping[dependentName].includes(
-                            name
-                        ))
-                            this.dependencyMapping[dependentName].push(name)
-                    } else
-                        this.dependencyMapping[dependentName] = [name]
-        }
+        createDependencyMapping(this)
     }
     /// endregion
     /// region expression compiler
