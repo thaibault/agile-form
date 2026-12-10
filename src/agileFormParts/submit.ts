@@ -669,5 +669,10 @@ export const doSubmit = async (
         }
     } catch (error) {
         void log.warn(`Submitting failed: ${represent(error)}`)
+
+        // NOTE: Allow to submit again after a failed submission.
+        form.submitted = false
+        if (form.pending)
+            await form.stopBackgroundProcess(event)
     }
 }

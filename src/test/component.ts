@@ -49,6 +49,39 @@ describe('AgileForm', (): void => {
 
         expect(form).toHaveProperty('configuration.value', 2)
         expect(form).toHaveProperty('resolvedConfiguration.value', 2)
+
+        // Delimited attribute names are resolved too.
+        form.setAttribute('dynamic-configuration', '{value: 3}')
+        await timeout()
+
+        expect(form).toHaveProperty('resolvedConfiguration.value', 3)
+    })
+    test('input names', async (): Promise<void> => {
+        const form = createFormElement()
+        document.body.appendChild(form)
+
+        const input: HTMLElement = document.createElement('text-input')
+        input.setAttribute('name', 'first-name')
+        form.appendChild(input)
+        await form.render()
+
+        expect(form.inputNames).toStrictEqual(['first-name'])
+        expect(form.determineTemplateEvaluationScope())
+            .toHaveProperty(['first-name', 'name'], 'first-name')
+    })
+    test('triggerModelUpdate', async (): Promise<void> => {
+        const form = createFormElement()
+
+        const input = document.createElement('text-input') as
+            HTMLElement & {changeTrigger: () => void}
+        input.changeTrigger = (): void => {
+            // Returns nothing.
+        }
+        form.inputConfigurations = {a: {
+            domNodes: [input], name: 'a', properties: {}
+        } as unknown as AgileForm['inputConfigurations'][string]}
+
+        await expect(form.triggerModelUpdate('a')).resolves.toBeUndefined()
     })
     test('input connections', async (): Promise<void> => {
         const form = createFormElement()

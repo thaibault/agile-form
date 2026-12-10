@@ -31,7 +31,6 @@ import type {
 
 import {
     compile,
-    convertToValidVariableName,
     extend,
     represent,
     UTILITY_SCOPE_VALUES
@@ -140,34 +139,37 @@ export const configureContentProjectedElements = async (
     const lockName = 'configureContentProjectedElements'
     await form.lock.acquire(lockName)
 
-    const missingInputs: Mapping<InputConfiguration> =
-        await form.connectSpecificationWithDomNodes()
+    // NOTE: Release lock in any case to not block further renderings.
+    try {
+        const missingInputs: Mapping<InputConfiguration> =
+            await form.connectSpecificationWithDomNodes()
 
-    form.registerActionListener()
+        form.registerActionListener()
 
-    // Configure input components to hide validation states first.
-    for (const {domNodes} of Object.values(form.inputConfigurations))
-        for (const domNode of domNodes)
-            domNode.showInitialValidationState = false
+        // Configure input components to hide validation states first.
+        for (const {domNodes} of Object.values(form.inputConfigurations))
+            for (const domNode of domNodes)
+                domNode.showInitialValidationState = false
 
-    await form.digest()
+        await form.digest()
 
-    form.preCompileConfigurationExpressions()
-    form.setGroupSpecificConfigurations()
+        form.preCompileConfigurationExpressions()
+        form.setGroupSpecificConfigurations()
 
-    if (Object.keys(missingInputs).length)
-        /*
-            NOTE: Message node may not be registered yet so do not render
-            message directly.
-        */
-        form.message = (
-            'Missing input for expected model name "' +
-            `${Object.keys(missingInputs).join('", "')}".`
-        )
-    form.createDependencyMapping()
-    form.applyInputBindings()
-
-    await form.lock.release(lockName)
+        if (Object.keys(missingInputs).length)
+            /*
+                NOTE: Message node may not be registered yet so do not render
+                message directly.
+            */
+            form.message = (
+                'Missing input for expected model name "' +
+                `${Object.keys(missingInputs).join('", "')}".`
+            )
+        form.createDependencyMapping()
+        form.applyInputBindings()
+    } finally {
+        await form.lock.release(lockName)
+    }
 }
 /**
  * Determine all environment variables to run expressions again. We have to
@@ -176,9 +178,14 @@ export const configureContentProjectedElements = async (
  * @param form - Form instance to connect with its content projected dom nodes.
  */
 export const determineInputNames = (form: SpecificationForm) => {
+    /*
+        NOTE: Names have to stay as given since they are used to look up
+        their configurations. Compiling expressions with them as scope names
+        converts them into valid variable names (e.g. "first-name" can be
+        referenced via "firstName").
+    */
     form.inputNames = Object.keys(form.inputConfigurations)
         .filter((name: string): boolean => !name.includes('.'))
-        .map((name: string): string => convertToValidVariableName(name))
 }
 /**
  * Finds all fields and connects them with their corresponding model

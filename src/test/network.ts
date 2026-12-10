@@ -226,7 +226,9 @@ describe('AgileForm network', (): void => {
             [{description: '', evaluation: '('}]
         await form.doSubmit(event)
         expect(logWarn).toHaveBeenCalled()
-        form.submitted = false
+        // A failed submission can be retried.
+        expect(form.submitted).toStrictEqual(false)
+        expect(form.pending).toStrictEqual(false)
 
         // Valid submit into new window.
         form.resolvedConfiguration.constraints = []

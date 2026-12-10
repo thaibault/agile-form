@@ -51,6 +51,7 @@ import {
     camelCaseToDelimited,
     copy,
     debounce,
+    delimitedToCamelCase,
     evaluateAsyncDynamicData,
     evaluateSelector,
     evaluateDynamicData,
@@ -320,12 +321,17 @@ export class AgileForm<
     async onUpdateAttribute(name: string, newValue: string) {
         await super.onUpdateAttribute(name, newValue)
 
+        /*
+            NOTE: Attribute names are given delimited (e.g.
+            "base-configuration") and may be prefixed by a pre-evaluation
+            indicator ("-").
+        */
         if ([
             'baseConfiguration',
             'configuration',
             'dynamicConfiguration',
             'additionalConfiguration'
-        ].includes(name))
+        ].includes(delimitedToCamelCase(name.replace(/^-/, ''))))
             this.resolveConfiguration()
     }
     /**
@@ -1183,8 +1189,6 @@ export class AgileForm<
                     (async (event: Event): Promise<void> => {
                         await this.digest()
 
-                        let lock: Lock | null = null
-
                         // NOTE: We update input dom node if it has changed.
                         if (event.target)
                             /*
@@ -1217,16 +1221,23 @@ export class AgileForm<
                         this.runEvaluations()
 
                         if (this.dependencyMapping[name].length) {
-                            lock = new Lock()
+                            /*
+                                NOTE: Changes of different inputs must not
+                                update shared dependency state concurrently,
+                                so we use the form wide lock.
+                            */
+                            const lockName = 'inputDependencies'
+                            await this.lock.acquire(lockName)
 
-                            await lock.acquire('digest')
-                            await this.updateInputDependencies(name, event)
-                        }
+                            try {
+                                await this.updateInputDependencies(name, event)
 
-                        this.updateAllGroups()
-
-                        if (lock && this.dependencyMapping[name].length)
-                            await lock.release('digest')
+                                this.updateAllGroups()
+                            } finally {
+                                await this.lock.release(lockName)
+                            }
+                        } else
+                            this.updateAllGroups()
                     }) as UnknownFunction,
                     400
                 ) as EventListener
@@ -1408,13 +1419,12 @@ export class AgileForm<
             this.inputConfigurations, name
         ))
             for (const domNode of this.inputConfigurations[name].domNodes) {
-                if (typeof domNode.changeTrigger === 'function') {
-                    const result: unknown =
-                        (domNode.changeTrigger as () => Promise<void> | void)()
-
-                    if ('then' in (result as Promise<unknown>))
-                        await result
-                } else if (Object.prototype.hasOwnProperty.call(
+                if (typeof domNode.changeTrigger === 'function')
+                    // NOTE: Trigger may return nothing (see type).
+                    await (
+                        domNode.changeTrigger as () => Promise<void> | void
+                    )()
+                else if (Object.prototype.hasOwnProperty.call(
                     domNode, 'changeTrigger'
                 )) {
                     domNode.changeTrigger = !domNode.changeTrigger
