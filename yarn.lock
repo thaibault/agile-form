@@ -6945,10 +6945,10 @@ __metadata:
     "@typescript-eslint/parser": "npm:^8.75.0"
     "@webcomponents/webcomponentsjs": "npm:^2.8.1"
     blob-util: "npm:^2.0.2"
-    clientnode: "npm:^4.0.1539"
+    clientnode: "npm:^4.0.1540"
     core-js: "npm:^3.51.0"
     css-loader: "npm:^7.1.5"
-    cssnano: "npm:^10.0.2"
+    cssnano: "npm:^10.1.0"
     eslint: "npm:^10.16.0"
     eslint-config-google: "npm:^0.14.0"
     eslint-plugin-jsdoc: "npm:^65.7.5"
@@ -6971,7 +6971,7 @@ __metadata:
     react-generic-animate: "npm:^0.0.146"
     react-generic-dummy: "npm:^0.0.145"
     react-generic-tools: "npm:^0.1.2"
-    react-input-material: "npm:^0.0.864"
+    react-input-material: "npm:^0.0.865"
     react-transition-group: "npm:^4.4.5"
     react-useanimations: "npm:^3.1.1"
     rimraf: "npm:^6.1.4"
@@ -6981,10 +6981,10 @@ __metadata:
     stylelint-config-standard: "npm:^41.1.0"
     tslib: "npm:^2.9.1"
     typescript-eslint: "npm:^8.75.0"
-    web-component-wrapper: "npm:^0.0.627"
+    web-component-wrapper: "npm:^0.0.628"
     web-documentation: "npm:^2.0.1"
-    web-input-material: "npm:^0.0.529"
-    weboptimizer: "npm:^4.0.134"
+    web-input-material: "npm:^0.0.531"
+    weboptimizer: "npm:^4.0.135"
     webpack-dev-server: "npm:^6.2.1"
   peerDependencies:
     clientnode: "*"
@@ -7564,7 +7564,7 @@ __metadata:
   languageName: node
   linkType: hard
 
-"caniuse-lite@npm:^1.0.30001809, caniuse-lite@npm:^1.0.30001826, caniuse-lite@npm:^1.0.30001830":
+"caniuse-lite@npm:^1.0.30001809, caniuse-lite@npm:^1.0.30001826, caniuse-lite@npm:^1.0.30001832":
   version: 1.0.30001832
   resolution: "caniuse-lite@npm:1.0.30001832"
   checksum: 10c0/089f61c4378c44f1bd9d699e3a9c4527e405473645f64fc830c3ffeaf783beb8c86e384b9d261d42d4b0739a4d99bd486527c70e257a536601e6aa013127bf28
@@ -7676,9 +7676,9 @@ __metadata:
   languageName: node
   linkType: hard
 
-"clientnode@npm:^4.0.1539":
-  version: 4.0.1539
-  resolution: "clientnode@npm:4.0.1539"
+"clientnode@npm:^4.0.1540":
+  version: 4.0.1540
+  resolution: "clientnode@npm:4.0.1540"
   peerDependencies:
     "@types/prop-types": "*"
     core-js: "*"
@@ -7691,7 +7691,7 @@ __metadata:
       optional: true
     prop-types:
       optional: true
-  checksum: 10c0/ccde00a625c3e2f4e1f41effe942424acd8db4c4c965aa01c271be3ceebf50b0771cc4f6a1f6382877684e99bc121b3725104c47703058862dde0f90229ac1a1
+  checksum: 10c0/f56e8cef20bfff382b4a8d325c4c3df5b996d33d5b9e0637e89a57ec862c87f77082a2f6a318f7650a7491d8608b78669ab042edfdf8889a9ef372d4a429280c
   languageName: node
   linkType: hard
 
@@ -8103,18 +8103,18 @@ __metadata:
   languageName: node
   linkType: hard
 
-"cssnano@npm:^10.0.2":
-  version: 10.0.2
-  resolution: "cssnano@npm:10.0.2"
+"cssnano@npm:^10.1.0":
+  version: 10.1.0
+  resolution: "cssnano@npm:10.1.0"
   dependencies:
     "@colordx/core": "npm:^7.5.0"
     "@csstools/css-tokenizer": "npm:^4.0.3"
     browserslist: "npm:^4.29.6"
-    caniuse-lite: "npm:^1.0.30001830"
+    caniuse-lite: "npm:^1.0.30001832"
     postcss-calc: "npm:^11.3.0"
   peerDependencies:
     postcss: ^8.5.34
-  checksum: 10c0/7fd225ecacca1716785e3eadaa320764b0dfa10c97bdd5f7d559a5a9bcdd193cbafb37f68958f3515f0c9b1a38236cb09368e97d92932cd4629fbe18dfd04385
+  checksum: 10c0/0ac48837c4c5fd1304fe26eca6f74412308b4ad4bebabc73a37faf1b631f748a31f021866487cfb41e9b690eee794afe4acbd8a145d27aba0a24b95a9bff9bd7
   languageName: node
   linkType: hard
 
@@ -12708,9 +12708,9 @@ __metadata:
   languageName: node
   linkType: hard
 
-"react-input-material@npm:^0.0.864":
-  version: 0.0.864
-  resolution: "react-input-material@npm:0.0.864"
+"react-input-material@npm:^0.0.865":
+  version: 0.0.865
+  resolution: "react-input-material@npm:0.0.865"
   peerDependencies:
     "@babel/preset-react": "*"
     "@codemirror/autocomplete": "*"
@@ -12847,7 +12847,7 @@ __metadata:
       optional: true
     spark-md5:
       optional: true
-  checksum: 10c0/3b4d78eb0593c255d37067e6f51a117f8b62306045489cfd83409adcef67d845ec83d84f5707d20b29a94f4a96344d266a550069597a3a299f62e89d6ffc6d1d
+  checksum: 10c0/a29982c28ae2801101ce804d79551055888b04cd8ab43533724fb927f9ab8e5cc21d39131dfae2da9087fb47d6302798a0be3c7d3a1084c63383d891e1b03491
   languageName: node
   linkType: hard
 
@@ -14295,9 +14295,9 @@ __metadata:
   languageName: node
   linkType: hard
 
-"web-component-wrapper@npm:^0.0.627":
-  version: 0.0.627
-  resolution: "web-component-wrapper@npm:0.0.627"
+"web-component-wrapper@npm:^0.0.628":
+  version: 0.0.628
+  resolution: "web-component-wrapper@npm:0.0.628"
   peerDependencies:
     "@types/react": "*"
     "@types/react-dom": "*"
@@ -14314,7 +14314,7 @@ __metadata:
       optional: true
     react-dom:
       optional: true
-  checksum: 10c0/5a3900070b57e0905dfedde49213445f1dc30873afc9e7852936a4059a219d561f7c7866793fb9da7fef662c3b63bb05ea50599f0305141844963584e247d906
+  checksum: 10c0/1c0e31cb4b6020557578f533604d30fe177690d6cda5157e81f159279c3fc7c1e4efe9200895a86b390fbc277b29271c3a35995cfb9e71f31cad0b67034af8de
   languageName: node
   linkType: hard
 
@@ -14327,9 +14327,9 @@ __metadata:
   languageName: node
   linkType: hard
 
-"web-input-material@npm:^0.0.529":
-  version: 0.0.529
-  resolution: "web-input-material@npm:0.0.529"
+"web-input-material@npm:^0.0.531":
+  version: 0.0.531
+  resolution: "web-input-material@npm:0.0.531"
   peerDependencies:
     "@babel/preset-react": "*"
     "@codemirror/autocomplete": "*"
@@ -14481,7 +14481,7 @@ __metadata:
       optional: true
     web-component-wrapper:
       optional: true
-  checksum: 10c0/7bd5ea11a48070b12b9af362db34dd535665983669e22913a55091561c8431d077d3407251cbfae96e4ec0651f5b31f3f12ab72835739338d4c5caa63a44579a
+  checksum: 10c0/e1ec574ddafd658e08d00c814ad5af5592a7cac96560887ca2a6a6558829f493987cf26856e00f711395ef7c657b1be71e91c5b5d0d6bc35147e4c006a01d486
   languageName: node
   linkType: hard
 
@@ -14499,9 +14499,9 @@ __metadata:
   languageName: node
   linkType: hard
 
-"weboptimizer@npm:^4.0.134":
-  version: 4.0.134
-  resolution: "weboptimizer@npm:4.0.134"
+"weboptimizer@npm:^4.0.135":
+  version: 4.0.135
+  resolution: "weboptimizer@npm:4.0.135"
   dependencies:
     "@babel/plugin-proposal-decorators": "npm:^8.1.5"
     "@babel/plugin-transform-class-properties": "npm:^8.1.5"
@@ -14642,7 +14642,7 @@ __metadata:
       optional: true
   bin:
     weboptimizer: dist/index.js
-  checksum: 10c0/1d1623d9c2862618d79b497d7bb77a48193cfae0860096c0dc539b4d116188afe8aa6d023398ad7328a4890bc03f14eb1c5b2585c7ee84aa48f271cfa7965000
+  checksum: 10c0/973ccc6b81e1a2473484a5bf00309f5ace5d34ee8037b1d646a30e018896e5233401caec4579fbcf57d46e86152ede24ea8d37b59d624d891e28c6f8ae46910c
   languageName: node
   linkType: hard
 
