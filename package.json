@@ -1,6 +1,6 @@
 {
   "name": "agile-form",
-  "version": "0.0.495",
+  "version": "0.0.496",
   "description": "Reusable form builder with support for (richt-)text, code, selections, numbers, dates and so on.",
   "keywords": [
     "component",
