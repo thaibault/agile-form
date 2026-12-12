@@ -246,33 +246,78 @@ describe('AgileForm', (): void => {
             expect(Object.keys(configuration))
                 .toHaveProperty('length', 0)
 
-        form.queryParameters[form.resolvedConfiguration.name] = '{a: 2}'
+        form.queryParameters[form.resolvedConfiguration.name] = '{"a": 2}'
         expect(form.getConfigurationFromURL()).toStrictEqual({})
 
         form.resolvedConfiguration.urlConfigurationMask =
             {exclude: false, include: true}
-        form.queryParameters[form.resolvedConfiguration.name] = '{a: 2}'
+        form.queryParameters[form.resolvedConfiguration.name] = '{"a": 2}'
         expect(form.getConfigurationFromURL()).toStrictEqual({a: 2})
 
         form.resolvedConfiguration.urlConfigurationMask =
             {exclude: true, include: true}
-        form.queryParameters[form.resolvedConfiguration.name] = '{a: 2}'
+        form.queryParameters[form.resolvedConfiguration.name] = '{"a": 2}'
         expect(form.getConfigurationFromURL()).toStrictEqual({})
 
         form.resolvedConfiguration.urlConfigurationMask =
             {exclude: {a: true}, include: true}
-        form.queryParameters[form.resolvedConfiguration.name] = '{a: 2}'
+        form.queryParameters[form.resolvedConfiguration.name] = '{"a": 2}'
         expect(form.getConfigurationFromURL()).toStrictEqual({})
 
         form.resolvedConfiguration.urlConfigurationMask =
             {exclude: false, include: false}
-        form.queryParameters[form.resolvedConfiguration.name] = '{a: 2}'
+        form.queryParameters[form.resolvedConfiguration.name] = '{"a": 2}'
         expect(form.getConfigurationFromURL()).toStrictEqual({})
 
         form.resolvedConfiguration.urlConfigurationMask =
             {exclude: false, include: {a: true}}
-        form.queryParameters[form.resolvedConfiguration.name] = '{a: 2}'
+        form.queryParameters[form.resolvedConfiguration.name] = '{"a": 2}'
         expect(form.getConfigurationFromURL()).toStrictEqual({a: 2})
+
+        // Url parameters are never evaluated as code.
+        form.resolvedConfiguration.urlConfigurationMask =
+            {exclude: false, include: true}
+        for (const parameter of [
+            '({}).constructor.constructor("globalThis.pwned = true")()',
+            '{a: (globalThis.pwned = true)}',
+            '{a: 2}',
+            '[1, 2]',
+            'null',
+            '2',
+            '"a"'
+        ]) {
+            form.queryParameters[form.resolvedConfiguration.name] = parameter
+            expect(form.getConfigurationFromURL()).toStrictEqual(null)
+        }
+        expect(globalThis).not.toHaveProperty('pwned')
+
+        // Code holding parts are removed regardless of the url mask.
+        form.queryParameters[form.resolvedConfiguration.name] =
+            JSON.stringify({
+                a: 2,
+                actions: {a: {code: 'globalThis.pwned = true'}},
+                constraints: [{evaluation: 'globalThis.pwned = true'}],
+                evaluations: [['a', 'globalThis.pwned = true']],
+                expressions: [['a', 'globalThis.pwned = true']],
+                inputs: {a: {
+                    dynamicExtendExpressions: {
+                        disabled: 'globalThis.pwned = true'
+                    },
+                    properties: {value: 'a'},
+                    showIfExpression: 'globalThis.pwned = true'
+                }},
+                target: {
+                    options: {body: {__evaluate__: 'globalThis.pwned = 1'}},
+                    url: {__execute__: 'return globalThis.pwned = true'}
+                },
+                targetActions: {a: {code: 'globalThis.pwned = true'}}
+            })
+        expect(form.getConfigurationFromURL()).toStrictEqual({
+            a: 2,
+            inputs: {a: {properties: {value: 'a'}}},
+            target: {options: {body: {}}, url: {}}
+        })
+        expect(globalThis).not.toHaveProperty('pwned')
     })
     // endregion
 })

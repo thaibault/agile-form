@@ -17,7 +17,6 @@
 */
 // region imports
 import type {
-    EvaluationResult,
     Mapping,
     PlainObject,
     RecursiveEvaluateable,
@@ -38,9 +37,9 @@ import type {
 
 import {
     copy,
-    evaluate,
     extend,
     isObject,
+    isPlainObject,
     mask,
     represent,
     UTILITY_SCOPE_NAMES
@@ -531,7 +530,55 @@ export const resolveConfiguration = (form: ConfigurationForm): void => {
         )
 }
 /**
- * Determines configuration by existing url parameter.
+ * Top-level configuration keys holding code which must never be given via
+ * url since a crafted link could run arbitrary code otherwise.
+ */
+export const URL_CONFIGURATION_CODE_KEYS = [
+    'actions',
+    'constraints',
+    'evaluations',
+    'expressions',
+    'targetActions'
+] as const
+/**
+ * Removes all code holding parts from given url configuration: Top-level
+ * evaluations, expressions, constraints and actions, every (nested)
+ * "...Expression(s)" property and every dynamic data marker ("__evaluate__"
+ * and "__execute__").
+ * @param configuration - Url configuration to sanitize.
+ * @param topLevel - Indicates whether given configuration is the top-level
+ * one.
+ * @returns Given configuration without code.
+ */
+export const removeCodeFromURLConfiguration = <Type = unknown>(
+    configuration: Type, topLevel = true
+): Type => {
+    if (Array.isArray(configuration))
+        return configuration.map((value: unknown): unknown =>
+            removeCodeFromURLConfiguration(value, false)
+        ) as Type
+
+    if (!isPlainObject(configuration))
+        return configuration
+
+    const result: Mapping<unknown> = {}
+    for (const [key, value] of Object.entries(configuration))
+        if (!(
+            topLevel &&
+            (URL_CONFIGURATION_CODE_KEYS as ReadonlyArray<string>)
+                .includes(key) ||
+            ['__evaluate__', '__execute__'].includes(key) ||
+            /Expressions?$/.test(key)
+        ))
+            result[key] = removeCodeFromURLConfiguration(value, false)
+
+    return result as Type
+}
+/**
+ * Determines configuration by existing url parameter. The parameter has to
+ * be valid JSON (as written by "determineStateURL"). It is never evaluated
+ * and code holding parts are removed regardless of the configured url mask
+ * since a crafted link could run arbitrary code otherwise.
  * @param form - Form instance to determine the url configuration for.
  * @returns Determined configuration or "null" if none could be determined.
  */
@@ -541,20 +588,23 @@ export const getConfigurationFromURL = (
     const parameter: Array<string> | string | undefined =
         form.queryParameters[form.resolvedConfiguration.name]
     if (typeof parameter === 'string') {
-        const evaluated: EvaluationResult<PlainObject> = evaluate(parameter)
-
-        if (evaluated.error) {
+        let parsed: unknown
+        try {
+            parsed = JSON.parse(parameter)
+        } catch (error) {
             void log.warn(
                 'Error occurred during processing given url parameter',
-                `"${form.resolvedConfiguration.name}": ${evaluated.error}`
+                `"${form.resolvedConfiguration.name}": ${represent(error)}`
             )
 
             return null
         }
 
-        if (typeof evaluated.result === 'object')
+        if (isPlainObject(parsed))
             return mask(
-                form.self.normalizeURLConfiguration(evaluated.result),
+                removeCodeFromURLConfiguration(
+                    form.self.normalizeURLConfiguration(parsed)
+                ),
                 form.resolvedConfiguration.urlConfigurationMask
             ) as RecursivePartial<Configuration>
     }
